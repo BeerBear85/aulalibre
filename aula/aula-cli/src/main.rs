@@ -14,7 +14,7 @@ use clap::{Parser, Subcommand};
 
 use commands::{
     auth, calendar, config as config_cmd, documents, gallery, groups, messages, notifications,
-    posts, presence, profile, search,
+    overview, posts, presence, profile, search,
 };
 
 /// CLI tool for interacting with the Aula school platform.
@@ -104,6 +104,9 @@ enum Command {
     /// View and manage CLI configuration.
     #[command(subcommand)]
     Config(config_cmd::ConfigCommand),
+
+    /// Byg et HTML-overblik over de næste skoledage per barn.
+    Overview(overview::OverviewCommand),
 }
 
 #[tokio::main]
@@ -145,6 +148,7 @@ async fn main() {
         Some(Command::Groups(ref cmd)) => groups::handle(cmd, cli.json, env_str).await,
         Some(Command::Profile(ref cmd)) => profile::handle(cmd, cli.json, env_str).await,
         Some(Command::Config(ref cmd)) => config_cmd::handle(cmd),
+        Some(Command::Overview(ref cmd)) => overview::handle(cmd, env_str).await,
         None => {
             println!(
                 "aula-cli v{} -- no command given, try --help",

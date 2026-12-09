@@ -1,0 +1,28 @@
+# Kopiér til overview.yaml (som er gitignored) og tilpas.
+# ALT personligt hører til her, aldrig i koden.
+
+# Børn der skal med. Fornavn som det står i Aula.
+# Udelad listen for at tage alle børn med.
+children:
+  - name: Fornavn1
+    display_name: Fornavn1 (3.A)   # valgfri
+  - name: Fornavn2
+
+days: 5                  # antal skoledage (man-fre)
+output: overblik.html    # hvor HTML'en skrives
+lookback_days: 7         # beskeder/opslag fra de seneste N dage
+
+# Fremhæv beskeder/opslag der indeholder disse ord
+keywords: [tur, udflugt, ekskursion, husk, madpakke, idrætsdag, skovdag, forældremøde]
+only_keyword_matches: false
+
+# "Ugeplan forældre" (Min Uddannelse). Widget-ID står i Aulas profilkontekst.
+# Kendte ID'er: 0029 (Ugenoter) eller 0023.
+ugeplan:
+  widget_id: "0029"
+  api_url: https://api.minuddannelse.net/aula
+
+# "Skolemad" (Pay4it). Viser hvad der er BESTILT, ikke en generel menu.
+skolemad:
+  widget_id: "0118"
+  api_url: https://kkapi.pay4it.dk/V2/Wallet/AulaSchoolInfoV2

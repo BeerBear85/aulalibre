@@ -11,6 +11,7 @@ pub mod gallery;
 pub mod groups;
 pub mod messages;
 pub mod notifications;
+pub mod overview;
 pub mod posts;
 pub mod presence;
 pub mod profile;

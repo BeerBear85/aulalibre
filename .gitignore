@@ -37,3 +37,8 @@ Cargo.lock
 
 # Nix build output
 result
+
+# Aula-overblik: personlig konfiguration og output
+overview.yaml
+aula/overview.yaml
+overblik*.html
