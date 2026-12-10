@@ -925,7 +925,6 @@ h1{font-size:1.35rem;margin:0}.muted{color:var(--mute)}.small{font-size:.82rem}
 .kidhead{display:flex;align-items:center;gap:6px;font-weight:700}
 .kidhead .muted{font-weight:400;margin-left:auto;font-size:.85rem}
 .line{display:flex;gap:8px;align-items:baseline;font-size:.9rem}.line .ic{width:18px;text-align:center;flex:none}
-.nomeal{color:var(--warn);font-weight:600}
 .hw{margin:0;padding:0;list-style:none;display:grid;gap:3px}
 .hw li{font-size:.88rem}.subj{display:inline-block;font-size:.72rem;font-weight:700;padding:1px 7px;border-radius:6px;background:var(--accbg);color:var(--acc);margin-right:5px}
 details>summary{cursor:pointer;font-size:.85rem;color:var(--mute);list-style:none}
@@ -1028,22 +1027,6 @@ fn render_html(
             }
         }
     }
-    if cfg.skolemad.is_some() {
-        let names: Vec<String> = children
-            .iter()
-            .zip(reports)
-            .enumerate()
-            .filter(|(_, (_, r))| matches!(r.meals.get(&next_day), Some(None)))
-            .map(|(i, (c, _))| format!("<span class=\"tag\" style=\"{}\">{}</span>", kc(i), esc(&c.display)))
-            .collect();
-        if !names.is_empty() {
-            husk.push((
-                Some(next_day),
-                format!("{} {}", short_wd(next_day), next_day.day()),
-                format!("🥪 <b>Madpakke</b> til {}", names.join(", ")),
-            ));
-        }
-    }
     let hw_next: usize = reports.iter().map(|r| r.homework.get(&next_day).map_or(0, |v| v.len())).sum();
     if hw_next > 0 {
         husk.push((
@@ -1120,14 +1103,9 @@ fn render_html(
             for e in &specials {
                 let _ = write!(h, "<div class=\"evt\">📅 <b>{}</b> · {}{}</div>", esc(&e.title), esc(&e.time), kind_suffix(&e.kind));
             }
-            if cfg.skolemad.is_some() {
-                match r.meals.get(d) {
-                    Some(Some(m)) => {
-                        let _ = write!(h, "<div class=\"line\"><span class=\"ic\">🍽️</span><span>{}</span></div>", esc(m));
-                    }
-                    Some(None) => h.push_str("<div class=\"line\"><span class=\"ic\">🥪</span><span class=\"nomeal\">Madpakke</span><span class=\"muted small\">intet bestilt</span></div>"),
-                    None => h.push_str("<div class=\"line muted\"><span class=\"ic\">🍽️</span><span class=\"small\">ingen maddata</span></div>"),
-                }
+            // Intet bestilt = madpakke; det ved familien godt, så der vises kun bestilt mad.
+            if let Some(Some(m)) = r.meals.get(d) {
+                let _ = write!(h, "<div class=\"line\"><span class=\"ic\">🍽️</span><span>{}</span></div>", esc(m));
             }
             if let Some(tasks) = r.homework.get(d).filter(|t| !t.is_empty()) {
                 h.push_str("<ul class=\"hw\">");
@@ -1328,7 +1306,8 @@ mod tests {
         let html = render_html(&kids, &reports, &shared, &days, &["Test <x>".into()], &cfg);
         assert!(html.contains("Mandag"));
         assert!(html.contains("Husk"));
-        assert!(html.contains("Madpakke"));
+        assert!(!html.contains("Madpakke"));
+        assert!(html.contains("Lasagne"));
         assert!(html.contains("Test &lt;x&gt;"));
         assert!(html.contains("Tur til skoven"));
     }
