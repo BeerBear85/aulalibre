@@ -974,7 +974,7 @@ fn render_html(
     shared: &ChildReport,
     days: &[NaiveDate],
     warnings: &[String],
-    cfg: &OverviewConfig,
+    _cfg: &OverviewConfig,
 ) -> String {
     let mut h = String::new();
     let now = Local::now().format("%d/%m %H:%M");
