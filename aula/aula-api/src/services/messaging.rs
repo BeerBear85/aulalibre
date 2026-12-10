@@ -143,6 +143,28 @@ pub type SendEventReminderResponse = serde_json::Value;
 /// # Endpoint
 ///
 /// `GET ?method=messaging.getThreads`
+/// Sorting query parameters for `messaging.getThreads`.
+///
+/// The backend ignores `sortType`/`sortOrder`; it sorts on `sortOn` and
+/// `orderDirection` (as the web client sends them). Without these, page 0
+/// returns threads in an arbitrary order and may hold only old threads.
+fn thread_sort_params(args: &GetThreadListArguments) -> Vec<String> {
+    use crate::enums::common::{FilterAndSortType, SortOrderEnum};
+    let mut params = Vec::new();
+    match args.sort_type {
+        Some(FilterAndSortType::SortDate) => params.push("sortOn=date".to_string()),
+        Some(FilterAndSortType::SortSubject) => params.push("sortOn=subject".to_string()),
+        Some(ref st) => params.push(format!("sortType={}", enum_to_query_value(st))),
+        None => {}
+    }
+    match args.sort_order {
+        Some(SortOrderEnum::Descending) => params.push("orderDirection=desc".to_string()),
+        Some(SortOrderEnum::Ascending) => params.push("orderDirection=asc".to_string()),
+        _ => {}
+    }
+    params
+}
+
 pub async fn get_thread_list(
     session: &mut Session,
     args: &GetThreadListArguments,
@@ -157,12 +179,7 @@ pub async fn get_thread_list(
     if let Some(ref ft) = args.filter_type {
         params.push(format!("filterType={}", enum_to_query_value(ft)));
     }
-    if let Some(ref st) = args.sort_type {
-        params.push(format!("sortType={}", enum_to_query_value(st)));
-    }
-    if let Some(ref so) = args.sort_order {
-        params.push(format!("sortOrder={}", enum_to_query_value(so)));
-    }
+    params.extend(thread_sort_params(args));
     if let Some(ref mbot) = args.mail_box_owner_type {
         params.push(format!("mailBoxOwnerType={}", enum_to_query_value(mbot)));
     }
@@ -753,6 +770,26 @@ mod tests {
         let json = serde_json::to_value(&args).unwrap();
         assert_eq!(json["folderId"], 1);
         assert_eq!(json["page"], 0);
+    }
+
+    #[test]
+    fn thread_sort_params_use_sort_on_and_order_direction() {
+        use crate::enums::common::{FilterAndSortType, SortOrderEnum};
+        let mut args = GetThreadListArguments {
+            folder_id: None,
+            filter_type: None,
+            sort_type: Some(FilterAndSortType::SortDate),
+            sort_order: Some(SortOrderEnum::Descending),
+            page: Some(0),
+            thread_ids: None,
+            mail_box_owner_type: None,
+            mail_box_owners: None,
+            active_children: None,
+        };
+        assert_eq!(thread_sort_params(&args), ["sortOn=date", "orderDirection=desc"]);
+        args.sort_type = None;
+        args.sort_order = None;
+        assert!(thread_sort_params(&args).is_empty());
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use clap::Subcommand;
 
-use aula_api::enums::common::FilterAndSortType;
+use aula_api::enums::common::{FilterAndSortType, SortOrderEnum};
 use aula_api::models::messaging::{
     DeleteThreadArguments, GetFoldersArguments, GetMessagesForThreadArguments,
     GetThreadListArguments, MessageContentRequest, MessageThreadSubscriptionList,
@@ -174,7 +174,7 @@ async fn handle_list(
                 folder_id: folder,
                 filter_type,
                 sort_type: Some(FilterAndSortType::SortDate),
-                sort_order: None,
+                sort_order: Some(SortOrderEnum::Descending),
                 page: Some(current_page),
                 thread_ids: None,
                 mail_box_owner_type: None,
@@ -214,7 +214,7 @@ async fn handle_list(
             folder_id: folder,
             filter_type,
             sort_type: Some(FilterAndSortType::SortDate),
-            sort_order: None,
+            sort_order: Some(SortOrderEnum::Descending),
             page: page.map(|p| p as i32),
             thread_ids: None,
             mail_box_owner_type: None,

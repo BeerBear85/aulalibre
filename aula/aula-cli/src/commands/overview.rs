@@ -17,6 +17,7 @@ use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone as _, Weekday};
 use clap::Args;
 use serde::Deserialize;
 
+use aula_api::enums::common::{FilterAndSortType, SortOrderEnum};
 use aula_api::models::calendar::{EventSimpleDto, GetEventsParameters};
 use aula_api::models::messaging::{GetThreadListArguments, MessageThreadSubscription};
 use aula_api::models::posts::{GetPostApiParameters, PostApiDto};
@@ -311,11 +312,12 @@ pub async fn handle(cmd: &OverviewCommand, env_override: Option<&str>) {
 
     // -- Beskeder ------------------------------------------------------------
     let since = today - Duration::days(lookback);
+    // Nyeste først: ellers indeholder side 0 tilfældige (ofte gamle) tråde.
     let args = GetThreadListArguments {
         folder_id: None,
         filter_type: None,
-        sort_type: None,
-        sort_order: None,
+        sort_type: Some(FilterAndSortType::SortDate),
+        sort_order: Some(SortOrderEnum::Descending),
         page: Some(0),
         thread_ids: None,
         mail_box_owner_type: None,
