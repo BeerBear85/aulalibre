@@ -39,6 +39,14 @@
    target\release\aula-cli overview --config ..\overview.yaml --out ..\overblik.html
    ```
 
+## Se et eksempel uden login
+
+```
+aula-cli.exe overview --demo --out ..\demo.html
+```
+
+Laver siden med opdigtede data, så du kan se layoutet.
+
 ## Planlægning
 
 Brug Windows Opgaveplanlægning til at køre kommandoen fra trin 7 hver morgen.

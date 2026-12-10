@@ -45,6 +45,9 @@ pub struct OverviewCommand {
     /// Vis Aula-widgets (ID og navn) og afslut. Brug det til at udfylde konfigurationen.
     #[arg(long)]
     list_widgets: bool,
+    /// Lav et eksempel med opdigtede data (kræver ikke login).
+    #[arg(long)]
+    demo: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -128,7 +131,8 @@ struct Child {
 struct ChildReport {
     events: BTreeMap<NaiveDate, Vec<EventItem>>,
     meals: BTreeMap<NaiveDate, Option<String>>,
-    ugeplan: Vec<(String, String)>, // (uge, tekst)
+    ugeplan: Vec<(String, String)>, // (uge, tekst) – noter der ikke kan knyttes til en dag
+    homework: BTreeMap<NaiveDate, Vec<Task>>,
     messages: Vec<Item>,
     posts: Vec<Item>,
 }
@@ -136,8 +140,17 @@ struct ChildReport {
 #[derive(Debug, Clone)]
 struct EventItem {
     time: String,
+    start: String,
+    end: String,
     title: String,
     kind: String,
+    is_lesson: bool,
+}
+
+#[derive(Debug, Clone)]
+struct Task {
+    subject: Option<String>,
+    text: String,
 }
 
 #[derive(Debug, Clone)]
@@ -251,6 +264,14 @@ pub async fn handle(cmd: &OverviewCommand, env_override: Option<&str>) {
     let today = Local::now().date_naive();
     let days = school_days(today, n_days);
     let (first, last) = (days[0], *days.last().unwrap());
+
+    if cmd.demo {
+        let (children, reports, shared, dcfg) = demo_data(&days);
+        let html = render_html(&children, &reports, &shared, &days, &[], &dcfg);
+        std::fs::write(&out_path, html).expect("kunne ikke skrive demo");
+        println!("Demo skrevet til {}", out_path.display());
+        return;
+    }
 
     let mut session = build_session(env_override);
     if let Err(e) = session.ensure_context_initialized().await {
@@ -494,10 +515,15 @@ fn assign_events(
             let t = |s: Option<&str>| s.and_then(|s| s.get(11..16)).unwrap_or("").to_string();
             format!("{}–{}", t(ev.start_date_time.as_deref()), t(ev.end_date_time.as_deref()))
         };
+        let hhmm = |s: Option<&str>| s.and_then(|s| s.get(11..16)).unwrap_or("").to_string();
+        let raw_type = ev.event_type.as_deref().unwrap_or("");
         let item = EventItem {
             time,
+            start: hhmm(ev.start_date_time.as_deref()),
+            end: hhmm(ev.end_date_time.as_deref()),
             title: ev.title.clone().unwrap_or_else(|| "(uden titel)".into()),
-            kind: event_kind_da(ev.event_type.as_deref().unwrap_or("")),
+            kind: event_kind_da(raw_type),
+            is_lesson: raw_type.eq_ignore_ascii_case("lesson") || ev.lesson.is_some(),
         };
         let belongs = ev.belongs_to_profiles.clone().unwrap_or_default();
         let targets: Vec<usize> = children
@@ -733,44 +759,73 @@ async fn fetch_meebook(
             return Err(format!("Meebook HTTP {} for uge {week}", resp.status()));
         }
         let v: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-        for (name, text) in parse_meebook(&v) {
-            if let Some(i) = child_index_by_name(children, &name) {
-                reports[i].ugeplan.push((week.clone(), text));
+        for (name, plan) in parse_meebook_days(&v) {
+            let Some(i) = child_index_by_name(children, &name) else { continue };
+            for (label, tasks) in plan {
+                match meebook_label_to_date(&label, *monday) {
+                    Some(d) => reports[i].homework.entry(d).or_default().extend(tasks),
+                    None => {
+                        let text = tasks
+                            .iter()
+                            .map(|t| match &t.subject {
+                                Some(s) => format!("• {s}: {}", t.text),
+                                None => format!("• {}", t.text),
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        reports[i].ugeplan.push((format!("{week} · {label}"), text));
+                    }
+                }
             }
         }
     }
     Ok(())
 }
 
-/// Saml Meebook-svaret til én tekst per barn (dato som overskrift, én linje per opgave).
-pub fn parse_meebook(v: &serde_json::Value) -> Vec<(String, String)> {
+/// Meebook-svar -> per barn: liste af (dagsetiket, opgaver).
+type DayPlan = Vec<(String, Vec<Task>)>;
+
+fn parse_meebook_days(v: &serde_json::Value) -> Vec<(String, DayPlan)> {
     let mut out = Vec::new();
     for person in v.as_array().into_iter().flatten() {
         let name = person.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
-        let mut lines = Vec::new();
+        let mut days = Vec::new();
         for day in person.get("weekPlan").and_then(|x| x.as_array()).into_iter().flatten() {
-            let date = day.get("date").and_then(|x| x.as_str()).unwrap_or("");
-            let mut first = true;
-            for task in day.get("tasks").and_then(|x| x.as_array()).into_iter().flatten() {
-                let content = task.get("content").and_then(|x| x.as_str()).map(html_to_text).unwrap_or_default();
-                if content.is_empty() {
-                    continue;
-                }
-                if first {
-                    lines.push(format!("\n{date}"));
-                    first = false;
-                }
-                match task.get("pill").and_then(|x| x.as_str()).filter(|p| !p.is_empty()) {
-                    Some(pill) => lines.push(format!("• {pill}: {content}")),
-                    None => lines.push(format!("• {content}")),
-                }
+            let label = day.get("date").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let tasks: Vec<Task> = day
+                .get("tasks")
+                .and_then(|x| x.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|t| {
+                    let text = t.get("content").and_then(|x| x.as_str()).map(html_to_text).unwrap_or_default();
+                    if text.is_empty() {
+                        return None;
+                    }
+                    let subject = t.get("pill").and_then(|x| x.as_str()).filter(|p| !p.is_empty()).map(String::from);
+                    Some(Task { subject, text })
+                })
+                .collect();
+            if !tasks.is_empty() {
+                days.push((label, tasks));
             }
         }
-        if !lines.is_empty() {
-            out.push((name, lines.join("\n").trim().to_string()));
-        }
+        out.push((name, days));
     }
     out
+}
+
+/// "mandag 14. dec." / "2026-12-14" -> dato i ugen der starter `monday`.
+fn meebook_label_to_date(label: &str, monday: NaiveDate) -> Option<NaiveDate> {
+    if let Some(d) = parse_date(label) {
+        return Some(d);
+    }
+    let n: u32 = label
+        .split(|c: char| !c.is_ascii_digit())
+        .find(|p| !p.is_empty())?
+        .parse()
+        .ok()?;
+    (0..7).map(|k| monday + Duration::days(k)).find(|d| d.day() == n)
 }
 
 async fn fetch_skolemad(
@@ -838,19 +893,81 @@ pub fn parse_meals(v: &serde_json::Value) -> Vec<(String, BTreeMap<NaiveDate, Op
 // ---------------------------------------------------------------------------
 
 const CSS: &str = r#"
-:root{--bg:#f4f6f8;--card:#fff;--ink:#1d2b36;--mute:#6b7a86;--acc:#1f6f8b;--hit:#fff4d6;--line:#e3e8ec}
-@media (prefers-color-scheme:dark){:root{--bg:#12181d;--card:#1b242b;--ink:#e6edf2;--mute:#93a4b1;--acc:#6cc0dd;--hit:#3a3220;--line:#2a353e}}
-*{box-sizing:border-box}body{margin:0;font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
-header{padding:16px 16px 4px}h1{font-size:1.3rem;margin:0}header p{margin:4px 0 0;color:var(--mute);font-size:.9rem}
-nav{display:flex;gap:8px;padding:8px 16px;position:sticky;top:0;background:var(--bg);z-index:1}
-nav a{padding:6px 12px;border-radius:999px;background:var(--card);color:var(--acc);text-decoration:none;border:1px solid var(--line)}
-section.child{padding:0 12px 12px}h2{font-size:1.15rem;margin:16px 4px 8px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:0 0 10px}
-.day h3{margin:0 0 6px;font-size:1rem}.muted{color:var(--mute)}.small{font-size:.85rem}
-ul{margin:0;padding-left:18px}li{margin:2px 0}.tag{font-size:.75rem;color:var(--mute);margin-left:4px}
-.meal{margin-top:6px}.hit{background:var(--hit)}details summary{cursor:pointer;font-weight:600}
-.pre{white-space:pre-line;margin-top:6px}.warn{border-color:#d9822b}
+:root{--bg:#f3f5f7;--card:#fff;--ink:#17232d;--mute:#687784;--line:#e2e7eb;--acc:#1f6f8b;--accbg:#e7f2f6;
+--hi:#fff1cc;--hiink:#7a5200;--warn:#c2410c;--k0:#2f7fd8;--k1:#d9467a;--k2:#2a9d6f;--k3:#8a5cd6}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1519;--card:#182128;--ink:#e6edf2;--mute:#90a1ae;--line:#26323b;
+--acc:#6cc0dd;--accbg:#173039;--hi:#3b3018;--hiink:#f4cf7a;--warn:#fb923c}}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+.wrap{max-width:1500px;margin:0 auto;padding:12px}
+header{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding:4px 4px 10px}
+h1{font-size:1.35rem;margin:0}.muted{color:var(--mute)}.small{font-size:.82rem}
+.legend{display:flex;gap:12px;margin-left:auto}.legend span{display:flex;align-items:center;gap:6px;font-weight:600}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--kc);display:inline-block;flex:none}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.husk{margin-bottom:12px;border-left:4px solid var(--acc)}
+.husk h2,.more h2{font-size:1rem;margin:0 0 6px}
+.husk ul{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.husk li{display:flex;gap:8px;align-items:baseline}.husk .when{min-width:74px;color:var(--mute);font-size:.85rem}
+.warn{border-left:4px solid var(--warn);margin-bottom:12px}
+.daynav{display:flex;gap:6px;overflow-x:auto;position:sticky;top:0;z-index:2;background:var(--bg);padding:6px 0 8px}
+.daynav a{flex:none;padding:5px 12px;border-radius:999px;background:var(--card);border:1px solid var(--line);color:var(--ink);text-decoration:none;font-size:.88rem}
+.daynav a.today{background:var(--acc);border-color:var(--acc);color:#fff}
+.week{display:grid;gap:12px;grid-template-columns:1fr}
+@media (min-width:1100px){.week{grid-template-columns:repeat(var(--n),minmax(0,1fr))}.daynav{display:none}}
+.day{display:flex;flex-direction:column;gap:10px;scroll-margin-top:52px}
+.day.today{border:2px solid var(--acc)}
+.dayhead{display:flex;align-items:baseline;gap:8px}.dayhead h3{margin:0;font-size:1.05rem}
+.badge{font-size:.72rem;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--accbg);color:var(--acc)}
+.evt{background:var(--hi);color:var(--hiink);border-radius:10px;padding:6px 10px;font-size:.88rem}
+.evt b{font-weight:700}
+.kid{border-top:1px solid var(--line);padding-top:8px;display:grid;gap:5px}
+.kidhead{display:flex;align-items:center;gap:6px;font-weight:700}
+.kidhead .muted{font-weight:400;margin-left:auto;font-size:.85rem}
+.line{display:flex;gap:8px;align-items:baseline;font-size:.9rem}.line .ic{width:18px;text-align:center;flex:none}
+.nomeal{color:var(--warn);font-weight:600}
+.hw{margin:0;padding:0;list-style:none;display:grid;gap:3px}
+.hw li{font-size:.88rem}.subj{display:inline-block;font-size:.72rem;font-weight:700;padding:1px 7px;border-radius:6px;background:var(--accbg);color:var(--acc);margin-right:5px}
+details>summary{cursor:pointer;font-size:.85rem;color:var(--mute);list-style:none}
+details>summary::-webkit-details-marker{display:none}details>summary::before{content:"▸ "}details[open]>summary::before{content:"▾ "}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.chip{font-size:.78rem;padding:2px 7px;border-radius:6px;border:1px solid var(--line);white-space:nowrap}
+.chip b{font-weight:600;color:var(--mute);margin-right:3px}
+.empty{font-size:.88rem;color:var(--mute);font-style:italic}
+.more{display:grid;gap:12px;margin-top:12px}@media (min-width:900px){.more{grid-template-columns:1fr 1fr}}
+.item{border-top:1px solid var(--line);padding:8px 0}.item:first-of-type{border-top:0}
+.item.hit{background:var(--hi);margin:0 -8px;padding:8px;border-radius:8px;border-top:0}
+.pre{white-space:pre-line;font-size:.88rem;margin-top:4px}
+.tag{font-size:.72rem;font-weight:700;color:var(--kc)}
 "#;
+
+fn kind_suffix(kind: &str) -> String {
+    if kind.is_empty() || kind == "Begivenhed" {
+        String::new()
+    } else {
+        format!(" · {}", esc(kind))
+    }
+}
+
+fn day_label(d: NaiveDate) -> String {
+    const M: [&str; 12] = ["jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
+    format!("{}. {}", d.day(), M[d.month0() as usize])
+}
+
+fn short_wd(d: NaiveDate) -> &'static str {
+    &weekday_da(d)[..3]
+}
+
+fn rel_badge(d: NaiveDate, days: &[NaiveDate]) -> Option<&'static str> {
+    let today = Local::now().date_naive();
+    if d == today {
+        Some("I dag")
+    } else if days.iter().find(|x| **x > today) == Some(&d) {
+        Some(if d == today + Duration::days(1) { "I morgen" } else { "Næste skoledag" })
+    } else {
+        None
+    }
+}
 
 fn render_html(
     children: &[Child],
@@ -861,108 +978,288 @@ fn render_html(
     cfg: &OverviewConfig,
 ) -> String {
     let mut h = String::new();
-    let now = Local::now().format("%d-%m-%Y %H:%M");
+    let now = Local::now().format("%d/%m %H:%M");
+    let today = Local::now().date_naive();
+    let kc = |i: usize| format!("--kc:var(--k{})", i % 4);
     let _ = write!(
         h,
-        "<!DOCTYPE html><html lang=\"da\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Aula-overblik</title><style>{CSS}</style></head><body>"
+        "<!DOCTYPE html><html lang=\"da\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Aula-overblik</title><style>{CSS}</style></head><body><div class=\"wrap\">"
     );
     let _ = write!(
         h,
-        "<header><h1>Aula-overblik</h1><p>{} – {} · opdateret {now}</p></header><nav>",
-        days[0].format("%d/%m"),
-        days.last().unwrap().format("%d/%m")
+        "<header><h1>Ugen der kommer</h1><span class=\"muted small\">{} – {} · opdateret {now}</span><div class=\"legend\">",
+        day_label(days[0]),
+        day_label(*days.last().unwrap())
     );
     for (i, c) in children.iter().enumerate() {
-        let _ = write!(h, "<a href=\"#barn{i}\">{}</a>", esc(&c.display));
+        let _ = write!(h, "<span style=\"{}\"><i class=\"dot\"></i>{}</span>", kc(i), esc(&c.display));
     }
-    h.push_str("<a href=\"#faelles\">Fælles</a></nav>");
+    h.push_str("</div></header>");
 
     if !warnings.is_empty() {
-        h.push_str("<section class=\"child\"><div class=\"card warn\"><strong>Noget kunne ikke hentes</strong><ul>");
+        h.push_str("<div class=\"card warn\"><strong>Noget kunne ikke hentes</strong><ul class=\"small\">");
         for w in warnings {
-            let _ = write!(h, "<li class=\"small\">{}</li>", esc(w));
+            let _ = write!(h, "<li>{}</li>", esc(w));
         }
-        h.push_str("</ul></div></section>");
+        h.push_str("</ul></div>");
     }
 
-    for (i, (c, r)) in children.iter().zip(reports).enumerate() {
-        let _ = write!(h, "<section class=\"child\" id=\"barn{i}\"><h2>{}</h2>", esc(&c.display));
-        for d in days {
+    // -- Husk -----------------------------------------------------------------
+    let mut husk: Vec<(Option<NaiveDate>, String, String)> = Vec::new();
+    let next_day = days.iter().copied().find(|d| *d > today).unwrap_or(days[0]);
+    for d in days {
+        let when = format!("{} {}", short_wd(*d), d.day());
+        for e in shared.events.get(d).into_iter().flatten().filter(|e| !e.is_lesson) {
+            husk.push((Some(*d), when.clone(), format!("📅 <b>{}</b> <span class=\"muted\">· alle · {}</span>", esc(&e.title), esc(&e.time))));
+        }
+        for (i, (c, r)) in children.iter().zip(reports).enumerate() {
+            for e in r.events.get(d).into_iter().flatten().filter(|e| !e.is_lesson) {
+                husk.push((
+                    Some(*d),
+                    when.clone(),
+                    format!(
+                        "📅 <b>{}</b> <span class=\"tag\" style=\"{}\">{}</span> <span class=\"muted\">· {}</span>",
+                        esc(&e.title),
+                        kc(i),
+                        esc(&c.display),
+                        esc(&e.time)
+                    ),
+                ));
+            }
+        }
+    }
+    if cfg.skolemad.is_some() {
+        let names: Vec<String> = children
+            .iter()
+            .zip(reports)
+            .enumerate()
+            .filter(|(_, (_, r))| matches!(r.meals.get(&next_day), Some(None)))
+            .map(|(i, (c, _))| format!("<span class=\"tag\" style=\"{}\">{}</span>", kc(i), esc(&c.display)))
+            .collect();
+        if !names.is_empty() {
+            husk.push((
+                Some(next_day),
+                format!("{} {}", short_wd(next_day), next_day.day()),
+                format!("🥪 <b>Madpakke</b> til {}", names.join(", ")),
+            ));
+        }
+    }
+    let hw_next: usize = reports.iter().map(|r| r.homework.get(&next_day).map_or(0, |v| v.len())).sum();
+    if hw_next > 0 {
+        husk.push((
+            Some(next_day),
+            format!("{} {}", short_wd(next_day), next_day.day()),
+            format!("📚 <b>{hw_next} lektie{}</b> til {}", if hw_next == 1 { "" } else { "r" }, weekday_da(next_day).to_lowercase()),
+        ));
+    }
+    let hits: Vec<&Item> = reports
+        .iter()
+        .flat_map(|r| r.messages.iter())
+        .chain(shared.messages.iter())
+        .chain(shared.posts.iter())
+        .filter(|i| i.hit)
+        .collect();
+    for it in hits.iter().take(5) {
+        husk.push((None, "📌".into(), format!("{} <span class=\"muted small\">· {}</span>", esc(&it.title), esc(&it.date))));
+    }
+    // Datoer først (stabil sortering bevarer rækkefølgen inden for en dag), 📌 sidst.
+    husk.sort_by_key(|(d, _, _)| d.unwrap_or(NaiveDate::MAX));
+    h.push_str("<div class=\"card husk\"><h2>Husk</h2>");
+    if husk.is_empty() {
+        h.push_str("<div class=\"empty\">Intet særligt de næste dage.</div>");
+    } else {
+        h.push_str("<ul>");
+        for (_, w, t) in &husk {
+            let _ = write!(h, "<li><span class=\"when\">{}</span><span>{t}</span></li>", esc(w));
+        }
+        h.push_str("</ul>");
+    }
+    h.push_str("</div>");
+
+    // -- Dagsnavigation (mobil) ------------------------------------------------
+    h.push_str("<nav class=\"daynav\">");
+    for d in days {
+        let cls = if *d == today { " class=\"today\"" } else { "" };
+        let _ = write!(h, "<a href=\"#d{}\"{cls}>{} {}</a>", d.format("%Y%m%d"), short_wd(*d), d.day());
+    }
+    h.push_str("</nav>");
+
+    // -- Uge -------------------------------------------------------------------
+    let _ = write!(h, "<main class=\"week\" style=\"--n:{}\">", days.len());
+    for d in days {
+        let cls = if *d == today { "card day today" } else { "card day" };
+        let _ = write!(
+            h,
+            "<section class=\"{cls}\" id=\"d{}\"><div class=\"dayhead\"><h3>{}</h3><span class=\"muted small\">{}</span>",
+            d.format("%Y%m%d"),
+            weekday_da(*d),
+            day_label(*d)
+        );
+        if let Some(b) = rel_badge(*d, days) {
+            let _ = write!(h, "<span class=\"badge\">{b}</span>");
+        }
+        h.push_str("</div>");
+        for e in shared.events.get(d).into_iter().flatten().filter(|e| !e.is_lesson) {
+            let _ = write!(h, "<div class=\"evt\">📅 <b>{}</b> · {}{}</div>", esc(&e.title), esc(&e.time), kind_suffix(&e.kind));
+        }
+        for (i, (c, r)) in children.iter().zip(reports).enumerate() {
+            let evs = r.events.get(d).map(|v| v.as_slice()).unwrap_or_default();
+            let lessons: Vec<&EventItem> = evs.iter().filter(|e| e.is_lesson).collect();
+            let specials: Vec<&EventItem> = evs.iter().filter(|e| !e.is_lesson).collect();
+            let span = match (lessons.first(), lessons.iter().map(|e| e.end.as_str()).max()) {
+                (Some(f), Some(l)) if !f.start.is_empty() => format!("{}–{}", f.start, l),
+                _ => String::new(),
+            };
             let _ = write!(
                 h,
-                "<div class=\"card day\"><h3>{} {}</h3>",
-                weekday_da(*d),
-                d.format("%d/%m")
+                "<div class=\"kid\" style=\"{}\"><div class=\"kidhead\"><i class=\"dot\"></i>{}<span class=\"muted\">{}</span></div>",
+                kc(i),
+                esc(&c.display),
+                if span.is_empty() { String::new() } else { format!("🕗 {span}") }
             );
-            let evs: Vec<&EventItem> = r
-                .events
-                .get(d)
-                .into_iter()
-                .flatten()
-                .chain(shared.events.get(d).into_iter().flatten())
-                .collect();
-            if evs.is_empty() {
-                h.push_str("<div class=\"muted small\">Ingen begivenheder</div>");
-            } else {
-                h.push_str("<ul>");
-                for e in evs {
-                    let _ = write!(
-                        h,
-                        "<li><span class=\"muted\">{}</span> {}{}</li>",
-                        esc(&e.time),
-                        esc(&e.title),
-                        if e.kind.is_empty() { String::new() } else { format!("<span class=\"tag\">{}</span>", esc(&e.kind)) }
-                    );
+            for e in &specials {
+                let _ = write!(h, "<div class=\"evt\">📅 <b>{}</b> · {}{}</div>", esc(&e.title), esc(&e.time), kind_suffix(&e.kind));
+            }
+            if cfg.skolemad.is_some() {
+                match r.meals.get(d) {
+                    Some(Some(m)) => {
+                        let _ = write!(h, "<div class=\"line\"><span class=\"ic\">🍽️</span><span>{}</span></div>", esc(m));
+                    }
+                    Some(None) => h.push_str("<div class=\"line\"><span class=\"ic\">🥪</span><span class=\"nomeal\">Madpakke</span><span class=\"muted small\">intet bestilt</span></div>"),
+                    None => h.push_str("<div class=\"line muted\"><span class=\"ic\">🍽️</span><span class=\"small\">ingen maddata</span></div>"),
+                }
+            }
+            if let Some(tasks) = r.homework.get(d).filter(|t| !t.is_empty()) {
+                h.push_str("<ul class=\"hw\">");
+                for t in tasks {
+                    let subj = t.subject.as_deref().map(|s| format!("<span class=\"subj\">{}</span>", esc(s))).unwrap_or_default();
+                    let _ = write!(h, "<li>📚 {subj}{}</li>", esc(&t.text));
                 }
                 h.push_str("</ul>");
             }
-            if cfg.skolemad.is_some() {
-                let meal = match r.meals.get(d) {
-                    Some(Some(m)) => esc(m),
-                    Some(None) => "<span class=\"muted\">Intet bestilt</span>".into(),
-                    None => "<span class=\"muted\">Ingen data</span>".into(),
-                };
-                let _ = write!(h, "<div class=\"meal small\">🍽️ {meal}</div>");
+            if !lessons.is_empty() {
+                let _ = write!(h, "<details><summary>Skema · {} lektioner</summary><div class=\"chips\">", lessons.len());
+                for e in &lessons {
+                    let _ = write!(h, "<span class=\"chip\"><b>{}</b>{}</span>", esc(&e.start), esc(&e.title));
+                }
+                h.push_str("</div></details>");
+            } else if specials.is_empty() {
+                h.push_str("<div class=\"empty\">Intet i kalenderen</div>");
             }
             h.push_str("</div>");
         }
-        if cfg.ugeplan.is_some() {
-            h.push_str("<div class=\"card\"><details open><summary>Ugeplan / lektier</summary>");
-            if r.ugeplan.is_empty() {
-                h.push_str("<div class=\"muted small\">Ingen ugeplan fundet</div>");
-            }
-            for (week, text) in &r.ugeplan {
-                let _ = write!(h, "<div class=\"pre\"><strong>Uge {}</strong>\n{}</div>", esc(week), esc(text));
-            }
-            h.push_str("</details></div>");
-        }
-        render_items(&mut h, "Beskeder", &r.messages);
         h.push_str("</section>");
     }
+    h.push_str("</main>");
 
-    h.push_str("<section class=\"child\" id=\"faelles\"><h2>Fælles</h2>");
-    render_items(&mut h, "Beskeder", &shared.messages);
-    render_items(&mut h, "Opslag (Overblik)", &shared.posts);
-    h.push_str("</section></body></html>");
+    // -- Beskeder, opslag, ugenoter -------------------------------------------
+    h.push_str("<div class=\"more\">");
+    let mut msgs: Vec<(Option<usize>, &Item)> = Vec::new();
+    for (i, r) in reports.iter().enumerate() {
+        msgs.extend(r.messages.iter().map(|m| (Some(i), m)));
+    }
+    msgs.extend(shared.messages.iter().map(|m| (None, m)));
+    msgs.sort_by(|a, b| b.1.hit.cmp(&a.1.hit).then(b.1.date.cmp(&a.1.date)));
+    render_items(&mut h, "Beskeder", &msgs, children);
+    let mut posts: Vec<(Option<usize>, &Item)> = shared.posts.iter().map(|p| (None, p)).collect();
+    posts.sort_by(|a, b| b.1.hit.cmp(&a.1.hit).then(b.1.date.cmp(&a.1.date)));
+    render_items(&mut h, "Opslag", &posts, children);
+    let notes: Vec<(usize, &(String, String))> =
+        reports.iter().enumerate().flat_map(|(i, r)| r.ugeplan.iter().map(move |u| (i, u))).collect();
+    if !notes.is_empty() {
+        let _ = write!(h, "<div class=\"card\"><details><summary><b>Ugeplan-noter ({})</b></summary>", notes.len());
+        for (i, (week, text)) in notes {
+            let _ = write!(
+                h,
+                "<div class=\"item\" style=\"{}\"><span class=\"tag\">{}</span> <span class=\"muted small\">{}</span><div class=\"pre\">{}</div></div>",
+                kc(i),
+                esc(&children[i].display),
+                esc(week),
+                esc(text)
+            );
+        }
+        h.push_str("</details></div>");
+    }
+    h.push_str("</div></div></body></html>");
     h
 }
 
-fn render_items(h: &mut String, heading: &str, items: &[Item]) {
-    let _ = write!(h, "<div class=\"card\"><details open><summary>{heading} ({})</summary>", items.len());
+fn render_items(h: &mut String, heading: &str, items: &[(Option<usize>, &Item)], children: &[Child]) {
+    let _ = write!(h, "<div class=\"card\"><details><summary><b>{heading} ({})</b></summary>", items.len());
     if items.is_empty() {
-        h.push_str("<div class=\"muted small\">Intet nyt</div>");
+        h.push_str("<div class=\"empty\">Intet nyt</div>");
     }
-    for it in items {
-        let cls = if it.hit { "card hit" } else { "card" };
+    for (who, it) in items {
+        let cls = if it.hit { "item hit" } else { "item" };
+        let tag = who
+            .map(|i| format!("<span class=\"tag\" style=\"--kc:var(--k{})\">{}</span> ", i % 4, esc(&children[i].display)))
+            .unwrap_or_default();
         let _ = write!(
             h,
-            "<div class=\"{cls}\" style=\"margin-top:8px\"><div class=\"small muted\">{}</div><strong>{}</strong><details><summary class=\"small\">Vis tekst</summary><div class=\"pre small\">{}</div></details></div>",
-            esc(&it.date),
+            "<div class=\"{cls}\">{tag}<b>{}</b> <span class=\"muted small\">· {}</span><details><summary>Vis tekst</summary><div class=\"pre\">{}</div></details></div>",
             esc(&it.title),
+            esc(&it.date),
             esc(&it.text)
         );
     }
     h.push_str("</details></div>");
+}
+
+/// Opdigtede data til `--demo` og tests. Ingen rigtige personer.
+fn demo_data(days: &[NaiveDate]) -> (Vec<Child>, Vec<ChildReport>, ChildReport, OverviewConfig) {
+    let kids = vec![
+        Child { first_name: "Alma".into(), display: "Alma".into(), inst_profile_id: Some(1), user_id: None },
+        Child { first_name: "Bo".into(), display: "Bo".into(), inst_profile_id: Some(2), user_id: None },
+    ];
+    let subjects = [["Dansk", "Matematik", "Engelsk", "Natur/teknik", "Idræt", "Musik"], ["Dansk", "Matematik", "Billedkunst", "Dansk", "Historie", "Idræt"]];
+    let times = [("08:00", "08:45"), ("08:45", "09:30"), ("10:00", "10:45"), ("10:45", "11:30"), ("12:15", "13:00"), ("13:00", "13:45")];
+    let meals = ["Lasagne med salat", "Kyllingesuppe", "Fiskefrikadeller", "Pasta bolognese", "Grøntsagstærte"];
+    let mut reports = vec![ChildReport::default(), ChildReport::default()];
+    for (k, r) in reports.iter_mut().enumerate() {
+        for (n, d) in days.iter().enumerate() {
+            let count = if k == 1 && n % 2 == 0 { 5 } else { 6 };
+            for (j, (s, e)) in times.iter().take(count).enumerate() {
+                r.events.entry(*d).or_default().push(EventItem {
+                    time: format!("{s}–{e}"),
+                    start: s.to_string(),
+                    end: e.to_string(),
+                    title: subjects[k][(j + n) % 6].into(),
+                    kind: "Lektion".into(),
+                    is_lesson: true,
+                });
+            }
+            r.meals.insert(*d, if (n + k) % 3 == 2 { None } else { Some(meals[(n + k) % 5].into()) });
+        }
+    }
+    let ev = |t: &str, s: &str, e: &str| EventItem { time: format!("{s}–{e}"), start: s.into(), end: e.into(), title: t.into(), kind: "Tur".into(), is_lesson: false };
+    if let Some(d) = days.get(1) {
+        reports[0].events.entry(*d).or_default().push(ev("Tur til skoven – husk gummistøvler", "09:00", "13:00"));
+    }
+    if let Some(d) = days.get(3) {
+        reports[1].events.entry(*d).or_default().push(ev("Klassens time: juleklip", "12:15", "13:45"));
+    }
+    let task = |s: &str, t: &str| Task { subject: Some(s.into()), text: t.into() };
+    if let Some(d) = days.get(1) {
+        reports[0].homework.entry(*d).or_default().push(task("Dansk", "Læs kapitel 3 i 'Skattejagten' og skriv 3 spørgsmål"));
+        reports[1].homework.entry(*d).or_default().push(task("Matematik", "Side 42, opgave 1–6"));
+    }
+    if let Some(d) = days.get(2) {
+        reports[0].homework.entry(*d).or_default().push(task("Engelsk", "Øv gloser: animals"));
+    }
+    reports[0].ugeplan.push(("2026-W51 · Ugens noter".into(), "Vi arbejder med eventyr i dansk.\nHusk idrætstøj tirsdag.".into()));
+    reports[1].messages.push(Item { date: days[0].to_string(), title: "Forældremøde i januar".into(), text: "Vi mødes i klassen kl. 17.".into(), hit: false });
+    let mut shared = ChildReport::default();
+    if let Some(d) = days.get(4) {
+        shared.events.entry(*d).or_default().push(ev("Juleklippedag for hele skolen", "08:00", "12:00"));
+    }
+    shared.posts.push(Item { date: days[0].to_string(), title: "Udflugt til zoologisk have".into(), text: "Husk madpakke og drikkedunk.".into(), hit: true });
+    shared.posts.push(Item { date: days[0].to_string(), title: "Nyt fra SFO".into(), text: "SFO holder åbent hele juleferien.".into(), hit: false });
+    let cfg = OverviewConfig {
+        skolemad: Some(SkolemadConfig { widget_id: "demo".into(), api_url: "demo".into() }),
+        ugeplan: Some(UgeplanConfig { widget_id: "demo".into(), api_url: "demo".into() }),
+        ..Default::default()
+    };
+    (kids, reports, shared, cfg)
 }
 
 #[cfg(test)]
@@ -999,10 +1296,15 @@ mod tests {
             {"date":"mandag 14. dec.","tasks":[{"id":1,"type":"comment","group":"3A","pill":"Dansk","content":"<p>Læs s. 4</p>"}]},
             {"date":"tirsdag 15. dec.","tasks":[]}
         ]}]);
-        let p = parse_meebook(&v);
-        assert_eq!(p.len(), 1);
+        let p = parse_meebook_days(&v);
         assert_eq!(p[0].0, "Anna Test Testesen");
-        assert_eq!(p[0].1, "mandag 14. dec.\n• Dansk: Læs s. 4");
+        assert_eq!(p[0].1.len(), 1);
+        assert_eq!(p[0].1[0].1[0].subject.as_deref(), Some("Dansk"));
+        assert_eq!(p[0].1[0].1[0].text, "Læs s. 4");
+        let monday = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+        assert_eq!(meebook_label_to_date("mandag 14. dec.", monday), Some(monday));
+        assert_eq!(meebook_label_to_date("fredag 18. dec.", monday), Some(monday + Duration::days(4)));
+        assert_eq!(meebook_label_to_date("Ugens noter", monday), None);
     }
 
     #[test]
@@ -1020,16 +1322,15 @@ mod tests {
 
     #[test]
     fn render_smoke() {
-        let kids = vec![Child { first_name: "Anna".into(), display: "Anna".into(), inst_profile_id: Some(1), user_id: Some("u1".into()) }];
-        let mut r = ChildReport::default();
         let d = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
-        r.events.entry(d).or_default().push(EventItem { time: "08:00–12:00".into(), title: "Tur <til> skoven".into(), kind: "Tur".into() });
-        r.meals.insert(d, Some("Lasagne".into()));
-        let cfg = OverviewConfig { skolemad: Some(SkolemadConfig { widget_id: "x".into(), api_url: "x".into() }), ..Default::default() };
-        let html = render_html(&kids, &[r], &ChildReport::default(), &[d], &[], &cfg);
-        assert!(html.contains("Tur &lt;til&gt; skoven"));
-        assert!(html.contains("Lasagne"));
-        assert!(html.contains("Mandag 14/12"));
+        let days = school_days(d, 5);
+        let (kids, reports, shared, cfg) = demo_data(&days);
+        let html = render_html(&kids, &reports, &shared, &days, &["Test <x>".into()], &cfg);
+        assert!(html.contains("Mandag"));
+        assert!(html.contains("Husk"));
+        assert!(html.contains("Madpakke"));
+        assert!(html.contains("Test &lt;x&gt;"));
+        assert!(html.contains("Tur til skoven"));
     }
 
     #[test]
