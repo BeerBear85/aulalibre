@@ -42,3 +42,10 @@ result
 overview.yaml
 aula/overview.yaml
 overblik*.html
+
+# Android-app: byggeoutput og indlejrede Rust-biblioteker
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/jniLibs/
+android/local.properties

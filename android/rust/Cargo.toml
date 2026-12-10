@@ -1,0 +1,31 @@
+[package]
+name = "aula-android"
+version = "0.1.0"
+edition = "2021"
+description = "JNI-bro mellem Android-appen og Rust-koden for Aula-overblikket"
+publish = false
+
+# Egen workspace, så desktop-byggeriet i aula/ ikke påvirkes.
+[workspace]
+
+[lib]
+name = "aula_android"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+aula-api = { path = "../../aula/aula-api", default-features = false, features = ["rustls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+jni = "0.21"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+chrono = "0.4"
+url = "2"
+# Kun fordi overview.rs (delt med aula-cli) bruger #[derive(clap::Args)].
+clap = { version = "4", default-features = false, features = ["std", "derive"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

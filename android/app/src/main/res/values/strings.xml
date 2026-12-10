@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Aula-overblik</string>
+    <string name="login_title">Log ind med MitID</string>
+    <string name="settings_title">Indstillinger</string>
+    <string name="menu_refresh">Opdater</string>
+    <string name="menu_settings">Indstillinger</string>
+    <string name="menu_login">Log ind igen</string>
+    <string name="menu_logout">Log ud</string>
+    <string name="menu_demo">Vis demo</string>
+    <string name="save">Gem</string>
+    <string name="reset">Standard</string>
+</resources>

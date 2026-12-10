@@ -99,10 +99,10 @@ fn default_mu_api() -> String {
 
 fn load_config(path: &PathBuf) -> OverviewConfig {
     match std::fs::read_to_string(path) {
-        Ok(s) => match serde_yaml::from_str(&s) {
+        Ok(s) => match parse_config(&s) {
             Ok(c) => c,
             Err(e) => {
-                eprintln!("fejl: kunne ikke læse {}: {e}", path.display());
+                eprintln!("fejl: {}: {e}", path.display());
                 std::process::exit(1);
             }
         },
@@ -254,21 +254,14 @@ pub fn esc(s: &str) -> String {
 
 pub async fn handle(cmd: &OverviewCommand, env_override: Option<&str>) {
     let cfg = load_config(&cmd.config);
-    let n_days = cmd.days.or(cfg.days).unwrap_or(5);
     let out_path = cmd
         .out
         .clone()
         .or(cfg.output.clone())
         .unwrap_or_else(|| PathBuf::from("overblik.html"));
-    let lookback = cfg.lookback_days.unwrap_or(7);
-
-    let today = Local::now().date_naive();
-    let days = school_days(today, n_days);
-    let (first, last) = (days[0], *days.last().unwrap());
 
     if cmd.demo {
-        let (children, reports, shared, dcfg) = demo_data(&days);
-        let html = render_html(&children, &reports, &shared, &days, &[], &dcfg);
+        let html = demo_html(cmd.days.or(cfg.days));
         std::fs::write(&out_path, html).expect("kunne ikke skrive demo");
         println!("Demo skrevet til {}", out_path.display());
         return;
@@ -286,12 +279,71 @@ pub async fn handle(cmd: &OverviewCommand, env_override: Option<&str>) {
         return;
     }
 
-    let children = resolve_children(&session, &cfg);
-    if children.is_empty() {
-        eprintln!("fejl: ingen børn fundet i Aula-profilen (tjek 'children' i konfigurationen)");
+    let generated = match generate(&mut session, &cfg, cmd.days).await {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("fejl: {e}");
+            std::process::exit(1);
+        }
+    };
+    if let Err(e) = std::fs::write(&out_path, &generated.html) {
+        eprintln!("fejl: kunne ikke skrive {}: {e}", out_path.display());
         std::process::exit(1);
     }
+    for w in &generated.warnings {
+        eprintln!("advarsel: {w}");
+    }
+    println!("Overblik skrevet til {}", out_path.display());
+}
 
+// ---------------------------------------------------------------------------
+// Genbrugelig kerne (bruges også af Android-appen, se aula/aula-android)
+// ---------------------------------------------------------------------------
+
+/// Resultatet af en kørsel: færdig HTML + ikke-fatale advarsler.
+pub struct Generated {
+    pub html: String,
+    pub warnings: Vec<String>,
+}
+
+/// Parse en YAML-konfiguration (samme format som overview.yaml).
+pub fn parse_config(yaml: &str) -> Result<OverviewConfig, String> {
+    if yaml.trim().is_empty() {
+        return Ok(OverviewConfig::default());
+    }
+    serde_yaml::from_str(yaml).map_err(|e| format!("ugyldig konfiguration: {e}"))
+}
+
+/// HTML med opdigtede data (kræver ikke login).
+pub fn demo_html(n_days: Option<usize>) -> String {
+    let today = Local::now().date_naive();
+    let days = school_days(today, n_days.unwrap_or(5));
+    let (children, reports, shared, dcfg) = demo_data(&days);
+    render_html(&children, &reports, &shared, &days, &[], &dcfg)
+}
+
+/// Hent alt fra Aula og byg HTML. Sessionen skal være logget ind.
+pub async fn generate(
+    session: &mut Session,
+    cfg: &OverviewConfig,
+    days_override: Option<usize>,
+) -> Result<Generated, String> {
+    let n_days = days_override.or(cfg.days).unwrap_or(5);
+    let lookback = cfg.lookback_days.unwrap_or(7);
+
+    let today = Local::now().date_naive();
+    let days = school_days(today, n_days);
+    let (first, last) = (days[0], *days.last().unwrap());
+
+    session
+        .ensure_context_initialized()
+        .await
+        .map_err(|e| format!("kunne ikke initialisere session: {e}"))?;
+
+    let children = resolve_children(session, cfg);
+    if children.is_empty() {
+        return Err("ingen børn fundet i Aula-profilen (tjek 'children' i konfigurationen)".into());
+    }
     let mut reports: Vec<ChildReport> = children.iter().map(|_| ChildReport::default()).collect();
     let mut shared = ChildReport::default();
     let mut warnings: Vec<String> = Vec::new();
@@ -305,7 +357,7 @@ pub async fn handle(cmd: &OverviewCommand, env_override: Option<&str>) {
         specific_types: None,
         school_calendar_institution_codes: None,
     };
-    match calendar::get_events(&mut session, &params).await {
+    match calendar::get_events(session, &params).await {
         Ok(events) => assign_events(&events, &children, &mut reports, &mut shared, &days),
         Err(e) => warnings.push(format!("Kalender: {e}")),
     }
@@ -324,10 +376,10 @@ pub async fn handle(cmd: &OverviewCommand, env_override: Option<&str>) {
         mail_box_owners: None,
         active_children: None,
     };
-    match messaging::get_thread_list(&mut session, &args).await {
+    match messaging::get_thread_list(session, &args).await {
         Ok(list) => {
             for t in list.threads.unwrap_or_default() {
-                if let Some(item) = thread_item(&t, since, &cfg) {
+                if let Some(item) = thread_item(&t, since, cfg) {
                     let targets = thread_children(&t, &children);
                     push_item(targets, item, &mut reports, &mut shared, |r| &mut r.messages);
                 }
@@ -350,10 +402,10 @@ pub async fn handle(cmd: &OverviewCommand, env_override: Option<&str>) {
         limit: Some(30),
         index: Some(0),
     };
-    match posts::get_posts(&mut session, &pparams).await {
+    match posts::get_posts(session, &pparams).await {
         Ok(res) => {
             for p in res.posts.unwrap_or_default() {
-                if let Some(item) = post_item(&p, since, &cfg) {
+                if let Some(item) = post_item(&p, since, cfg) {
                     let targets = post_children(&p, &children);
                     push_item(targets, item, &mut reports, &mut shared, |r| &mut r.posts);
                 }
@@ -366,7 +418,7 @@ pub async fn handle(cmd: &OverviewCommand, env_override: Option<&str>) {
     if let Some(ref ug) = cfg.ugeplan {
         let mut weeks: Vec<NaiveDate> = days.iter().map(|d| monday_of(*d)).collect();
         weeks.dedup();
-        if let Err(e) = fetch_ugeplan(&mut session, ug, &weeks, &children, &mut reports).await {
+        if let Err(e) = fetch_ugeplan(session, ug, &weeks, &children, &mut reports).await {
             warnings.push(format!("Ugeplan: {e}"));
         }
     }
@@ -375,20 +427,13 @@ pub async fn handle(cmd: &OverviewCommand, env_override: Option<&str>) {
     if let Some(ref sm) = cfg.skolemad {
         let mut weeks: Vec<NaiveDate> = days.iter().map(|d| monday_of(*d)).collect();
         weeks.dedup();
-        if let Err(e) = fetch_skolemad(&mut session, sm, &weeks, &children, &mut reports).await {
+        if let Err(e) = fetch_skolemad(session, sm, &weeks, &children, &mut reports).await {
             warnings.push(format!("Skolemad: {e}"));
         }
     }
 
-    let html = render_html(&children, &reports, &shared, &days, &warnings, &cfg);
-    if let Err(e) = std::fs::write(&out_path, html) {
-        eprintln!("fejl: kunne ikke skrive {}: {e}", out_path.display());
-        std::process::exit(1);
-    }
-    for w in &warnings {
-        eprintln!("advarsel: {w}");
-    }
-    println!("Overblik skrevet til {}", out_path.display());
+    let html = render_html(&children, &reports, &shared, &days, &warnings, cfg);
+    Ok(Generated { html, warnings })
 }
 
 async fn list_widgets(session: &mut Session) {

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Simpelt kalender-ikon (5 kolonner = 5 skoledage). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M30,36h48a4,4 0,0 1,4 4v32a4,4 0,0 1,-4 4h-48a4,4 0,0 1,-4 -4v-32a4,4 0,0 1,4 -4z" />
+    <path android:fillColor="#2B6CB0"
+        android:pathData="M30,46h8v24h-8z M40,46h8v24h-8z M50,46h8v24h-8z M60,46h8v24h-8z M70,46h8v24h-8z" />
+</vector>
