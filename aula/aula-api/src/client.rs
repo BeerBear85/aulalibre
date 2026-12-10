@@ -111,7 +111,7 @@ const BASIC_AUTH_PASS: &str = "Aula-1337";
 pub struct AulaClientConfig {
     /// Target environment (default: [`Environment::Production`]).
     pub environment: Environment,
-    /// API version number (default: 23).
+    /// API version number (default: 25).
     pub api_version: u32,
 }
 
@@ -119,7 +119,7 @@ impl Default for AulaClientConfig {
     fn default() -> Self {
         Self {
             environment: Environment::Production,
-            api_version: 23,
+            api_version: 25,
         }
     }
 }
@@ -146,7 +146,7 @@ pub struct AulaClient {
 }
 
 impl AulaClient {
-    /// Create a new client with default configuration (production, API v23).
+    /// Create a new client with default configuration (production, API v25).
     pub fn new() -> crate::Result<Self> {
         Self::with_config(AulaClientConfig::default())
     }
@@ -186,7 +186,7 @@ impl AulaClient {
 
     /// Create a client pointing at a custom base URL (for testing with mock servers).
     ///
-    /// The URL must end with a trailing slash (e.g., `http://127.0.0.1:9090/api/v23/`).
+    /// The URL must end with a trailing slash (e.g., `http://127.0.0.1:9090/api/v25/`).
     /// No basic auth is applied and the environment is set to Production.
     pub fn with_base_url(base_url: &str) -> crate::Result<Self> {
         let base_url = Url::parse(base_url).expect("valid base URL");
@@ -217,7 +217,7 @@ impl AulaClient {
         &self.environment
     }
 
-    /// The base URL for API requests (e.g. `https://www.aula.dk/api/v23/`).
+    /// The base URL for API requests (e.g. `https://www.aula.dk/api/v25/`).
     pub fn base_url(&self) -> &Url {
         &self.base_url
     }
@@ -293,7 +293,7 @@ impl AulaClient {
     /// parameters, not URL path segments. For example:
     ///
     /// ```text
-    /// https://www.aula.dk/api/v23/?method=messaging.getThreads&page=0
+    /// https://www.aula.dk/api/v25/?method=messaging.getThreads&page=0
     /// ```
     ///
     /// Paths starting with `?` are appended directly to the base URL
@@ -303,7 +303,7 @@ impl AulaClient {
     fn url(&self, path: &str) -> Url {
         if path.starts_with('?') {
             // RPC-style: append query string directly to base URL.
-            // base_url is e.g. "https://www.aula.dk/api/v23/"
+            // base_url is e.g. "https://www.aula.dk/api/v25/"
             let mut url_str = self.base_url.as_str().to_string();
             url_str.push_str(path);
             Url::parse(&url_str).expect("valid RPC URL")
@@ -583,16 +583,16 @@ mod tests {
     // -- AulaClient construction --------------------------------------------
 
     #[test]
-    fn default_config_is_production_v23() {
+    fn default_config_is_production_v25() {
         let cfg = AulaClientConfig::default();
         assert_eq!(cfg.environment, Environment::Production);
-        assert_eq!(cfg.api_version, 23);
+        assert_eq!(cfg.api_version, 25);
     }
 
     #[test]
     fn client_base_url_production() {
         let client = AulaClient::new().unwrap();
-        assert_eq!(client.base_url().as_str(), "https://www.aula.dk/api/v23/");
+        assert_eq!(client.base_url().as_str(), "https://www.aula.dk/api/v25/");
     }
 
     #[test]
@@ -612,7 +612,7 @@ mod tests {
     fn client_environment_accessor() {
         let client = AulaClient::with_config(AulaClientConfig {
             environment: Environment::Test3,
-            api_version: 23,
+            api_version: 25,
         })
         .unwrap();
         assert_eq!(client.environment(), &Environment::Test3);
@@ -634,7 +634,7 @@ mod tests {
         let url = client.url("?method=session.keepAlive");
         assert_eq!(
             url.as_str(),
-            "https://www.aula.dk/api/v23/?method=session.keepAlive"
+            "https://www.aula.dk/api/v25/?method=session.keepAlive"
         );
     }
 
@@ -644,7 +644,7 @@ mod tests {
         let url = client.url("?method=messaging.getThreads&page=0");
         assert_eq!(
             url.as_str(),
-            "https://www.aula.dk/api/v23/?method=messaging.getThreads&page=0"
+            "https://www.aula.dk/api/v25/?method=messaging.getThreads&page=0"
         );
     }
 
@@ -652,14 +652,14 @@ mod tests {
     fn url_path_style_for_non_rpc() {
         let client = AulaClient::new().unwrap();
         let url = client.url("alivecheck/");
-        assert_eq!(url.as_str(), "https://www.aula.dk/api/v23/alivecheck/");
+        assert_eq!(url.as_str(), "https://www.aula.dk/api/v25/alivecheck/");
     }
 
     #[test]
     fn url_path_style_with_leading_slash() {
         let client = AulaClient::new().unwrap();
         let url = client.url("/alivecheck/");
-        assert_eq!(url.as_str(), "https://www.aula.dk/api/v23/alivecheck/");
+        assert_eq!(url.as_str(), "https://www.aula.dk/api/v25/alivecheck/");
     }
 
     // -- CSRF token extraction ----------------------------------------------

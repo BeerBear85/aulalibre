@@ -446,7 +446,7 @@ fn child_index_by_name(children: &[Child], name: &str) -> Option<usize> {
     let fw = first_word(name);
     children
         .iter()
-        .position(|c| c.first_name.to_lowercase() == fw)
+        .position(|c| first_word(&c.first_name) == fw)
 }
 
 fn push_item(
@@ -657,6 +657,10 @@ async fn fetch_ugeplan(
     let guardian = guardian_user_id(session).await?;
     let child_ids: Vec<String> = children.iter().filter_map(|c| c.user_id.clone()).collect();
     let client = http();
+    // "Ugeplan forældre" (widget 0004) leveres af Meebook, ikke Min Uddannelse.
+    if cfg.api_url.contains("meebook") {
+        return fetch_meebook(&client, &cfg.api_url, &token, &guardian, &child_ids, weeks, children, reports).await;
+    }
     for monday in weeks {
         let week = iso_week(*monday);
         let url = format!(
@@ -693,6 +697,80 @@ async fn fetch_ugeplan(
         }
     }
     Ok(())
+}
+
+/// Meebook-ugeplan: `[{"name":"..","weekPlan":[{"date":"..","tasks":[{"pill":"..","content":"<html>"}]}]}]`.
+#[allow(clippy::too_many_arguments)]
+async fn fetch_meebook(
+    client: &reqwest::Client,
+    api_url: &str,
+    token: &str,
+    guardian: &str,
+    child_ids: &[String],
+    weeks: &[NaiveDate],
+    children: &[Child],
+    reports: &mut [ChildReport],
+) -> Result<(), String> {
+    let filter: String = child_ids.iter().map(|c| format!("&childFilter[]={c}")).collect();
+    for monday in weeks {
+        let week = iso_week(*monday);
+        let url = format!(
+            "{}/relatedweekplan/all?currentWeekNumber={}&userProfile=guardian{}",
+            api_url.trim_end_matches('/'),
+            week,
+            filter
+        );
+        let resp = client
+            .get(&url)
+            .header("Authorization", token)
+            .header("accept", "application/json")
+            .header("sessionUUID", guardian)
+            .header("X-Version", "1.0")
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            return Err(format!("Meebook HTTP {} for uge {week}", resp.status()));
+        }
+        let v: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        for (name, text) in parse_meebook(&v) {
+            if let Some(i) = child_index_by_name(children, &name) {
+                reports[i].ugeplan.push((week.clone(), text));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Saml Meebook-svaret til én tekst per barn (dato som overskrift, én linje per opgave).
+pub fn parse_meebook(v: &serde_json::Value) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for person in v.as_array().into_iter().flatten() {
+        let name = person.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+        let mut lines = Vec::new();
+        for day in person.get("weekPlan").and_then(|x| x.as_array()).into_iter().flatten() {
+            let date = day.get("date").and_then(|x| x.as_str()).unwrap_or("");
+            let mut first = true;
+            for task in day.get("tasks").and_then(|x| x.as_array()).into_iter().flatten() {
+                let content = task.get("content").and_then(|x| x.as_str()).map(html_to_text).unwrap_or_default();
+                if content.is_empty() {
+                    continue;
+                }
+                if first {
+                    lines.push(format!("\n{date}"));
+                    first = false;
+                }
+                match task.get("pill").and_then(|x| x.as_str()).filter(|p| !p.is_empty()) {
+                    Some(pill) => lines.push(format!("• {pill}: {content}")),
+                    None => lines.push(format!("• {content}")),
+                }
+            }
+        }
+        if !lines.is_empty() {
+            out.push((name, lines.join("\n").trim().to_string()));
+        }
+    }
+    out
 }
 
 async fn fetch_skolemad(
@@ -913,6 +991,25 @@ mod tests {
         let d = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
         assert_eq!(p[0].1[&d].as_deref(), Some("Lasagne"));
         assert_eq!(p[0].1[&(d + Duration::days(1))], None);
+    }
+
+    #[test]
+    fn meebook_parse() {
+        let v = serde_json::json!([{"id":1,"name":"Anna Test Testesen","unilogin":"x","weekPlan":[
+            {"date":"mandag 14. dec.","tasks":[{"id":1,"type":"comment","group":"3A","pill":"Dansk","content":"<p>Læs s. 4</p>"}]},
+            {"date":"tirsdag 15. dec.","tasks":[]}
+        ]}]);
+        let p = parse_meebook(&v);
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].0, "Anna Test Testesen");
+        assert_eq!(p[0].1, "mandag 14. dec.\n• Dansk: Læs s. 4");
+    }
+
+    #[test]
+    fn child_match_uses_first_word_on_both_sides() {
+        let kids = vec![Child { first_name: "Anna Marie".into(), display: "Anna".into(), inst_profile_id: None, user_id: None }];
+        assert_eq!(child_index_by_name(&kids, "Anna Marie Testesen"), Some(0));
+        assert_eq!(child_index_by_name(&kids, "Bo Test"), None);
     }
 
     #[test]

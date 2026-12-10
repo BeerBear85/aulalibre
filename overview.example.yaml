@@ -16,11 +16,12 @@ lookback_days: 7         # beskeder/opslag fra de seneste N dage
 keywords: [tur, udflugt, ekskursion, husk, madpakke, idrætsdag, skovdag, forældremøde]
 only_keyword_matches: false
 
-# "Ugeplan forældre" (Min Uddannelse). Widget-ID står i Aulas profilkontekst.
-# Kendte ID'er: 0029 (Ugenoter) eller 0023.
+# "Ugeplan forældre" (widget 0004) leveres af Meebook. Find ID'et med --list-widgets.
+# Bruger din skole Min Uddannelse i stedet, så sæt widget_id til dens widget
+# (fx 0029) og api_url til https://api.minuddannelse.net/aula
 ugeplan:
-  widget_id: "0029"
-  api_url: https://api.minuddannelse.net/aula
+  widget_id: "0004"
+  api_url: https://app.meebook.com/aulaapi
 
 # "Skolemad" (Pay4it). Viser hvad der er BESTILT, ikke en generel menu.
 skolemad:
