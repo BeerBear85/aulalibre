@@ -119,6 +119,7 @@ class MainActivity : Activity() {
         menu.add(0, 3, 2, R.string.menu_login)
         menu.add(0, 4, 3, R.string.menu_logout)
         menu.add(0, 5, 4, R.string.menu_demo)
+        menu.add(0, 6, 5, "Login-log")
         return true
     }
 
@@ -134,6 +135,15 @@ class MainActivity : Activity() {
                 showMessage("Logget ud.")
             }
             5 -> show(JSONObject(Native.demo()).getString("html"))
+            6 -> android.app.AlertDialog.Builder(this)
+                .setTitle("Login-log")
+                .setMessage(LoginLog.text())
+                .setPositiveButton("Kopiér") { _, _ ->
+                    val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("login-log", LoginLog.text()))
+                }
+                .setNegativeButton("Luk", null)
+                .show()
             else -> return super.onOptionsItemSelected(item)
         }
         return true
