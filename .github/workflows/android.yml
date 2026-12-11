@@ -22,44 +22,26 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: android/rust
 
-      - name: Installér cargo-ndk
-        run: cargo install cargo-ndk --locked
+      - uses: gradle/actions/setup-gradle@v5
 
-      - name: Test Rust-delen
-        working-directory: android/rust
-        run: cargo test --release
-
-      - name: Byg Rust-bibliotek (arm64)
-        working-directory: android/rust
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
-        run: cargo ndk -t arm64-v8a --platform 28 -o ../app/src/main/jniLibs build --release
-
-      - uses: gradle/actions/setup-gradle@v4
-
+      # Al byggelogik ligger i scriptet (kan ændres uden at røre denne fil).
       - name: Byg APK
-        working-directory: android
-        run: ./gradlew --no-daemon assembleRelease
+        run: bash android/ci/build.sh
 
-      - name: Navngiv APK
-        run: cp android/app/build/outputs/apk/release/app-release.apk aula-overblik.apk
-
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: aula-overblik-apk
           path: aula-overblik.apk
