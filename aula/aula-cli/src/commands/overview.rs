@@ -252,8 +252,21 @@ fn matches_keywords(text: &str, keywords: &[String]) -> bool {
 
 /// HTML -> læsbar tekst med linjeskift bevaret.
 pub fn html_to_text(html: &str) -> String {
-    let mut s = html.to_string();
-    for tag in ["<br>", "<br/>", "<br />", "</p>", "</li>", "</div>", "</h1>", "</h2>", "</h3>", "</tr>"] {
+    // Linjeskift før alle <br ...>-varianter (også med attributter).
+    let mut s = String::with_capacity(html.len());
+    let lower = html.to_lowercase();
+    // to_lowercase kan ændre længden for sjældne tegn; så springes trinnet over.
+    let lower = if lower.len() == html.len() { lower } else { String::new() };
+    let mut last = 0;
+    for (i, _) in lower.match_indices("<br") {
+        if lower[i + 3..].starts_with(|c: char| c == '>' || c == '/' || c.is_whitespace()) {
+            s.push_str(&html[last..i]);
+            s.push('\n');
+            last = i;
+        }
+    }
+    s.push_str(&html[last..]);
+    for tag in ["</p>", "</li>", "</div>", "</h1>", "</h2>", "</h3>", "</tr>"] {
         s = s.replace(tag, &format!("{tag}\n"));
         s = s.replace(&tag.to_uppercase(), &format!("{tag}\n"));
     }
@@ -1012,7 +1025,7 @@ h1{font-size:1.35rem;margin:0}.muted{color:var(--mute)}.small{font-size:.82rem}
 .kidhead .muted{font-weight:400;margin-left:auto;font-size:.85rem}
 .line{display:flex;gap:8px;align-items:baseline;font-size:.9rem}.line .ic{width:18px;text-align:center;flex:none}
 .hw{margin:0;padding:0;list-style:none;display:grid;gap:3px}
-.hw li{font-size:.88rem}.subj{display:inline-block;font-size:.72rem;font-weight:700;padding:1px 7px;border-radius:6px;background:var(--accbg);color:var(--acc);margin-right:5px}
+.hw li{font-size:.88rem;white-space:pre-line}.subj{display:inline-block;font-size:.72rem;font-weight:700;padding:1px 7px;border-radius:6px;background:var(--accbg);color:var(--acc);margin-right:5px}
 details>summary{cursor:pointer;font-size:.85rem;color:var(--mute);list-style:none}
 details>summary::-webkit-details-marker{display:none}details>summary::before{content:"▸ "}details[open]>summary::before{content:"▾ "}
 .chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
@@ -1403,6 +1416,7 @@ mod tests {
     #[test]
     fn html_text_and_escape() {
         assert_eq!(html_to_text("<p>Læs s. 4</p><ul><li>Matematik</li></ul>"), "Læs s. 4\n• Matematik");
+        assert_eq!(html_to_text("Kl. 8.00<br class=\"x\">Juleopgaver<BR/>Kl. 8.10"), "Kl. 8.00\nJuleopgaver\nKl. 8.10");
         assert_eq!(esc("<b>&"), "&lt;b&gt;&amp;");
     }
 
