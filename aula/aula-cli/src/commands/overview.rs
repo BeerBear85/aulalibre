@@ -189,8 +189,44 @@ fn monday_of(d: NaiveDate) -> NaiveDate {
 }
 
 fn parse_date(s: &str) -> Option<NaiveDate> {
+    if let Some(dt) = to_dk(s) {
+        return Some(dt.date());
+    }
     s.get(..10)
         .and_then(|p| NaiveDate::parse_from_str(p, "%Y-%m-%d").ok())
+}
+
+/// Dansk tid (CET/CEST) for et UTC-tidspunkt. Beregnes selv i stedet for at
+/// bruge systemets tidszone, som på Android ofte er UTC for Rust-kode.
+/// Sommertid: sidste søndag i marts 01:00 UTC til sidste søndag i oktober 01:00 UTC.
+fn dk_from_utc(utc: chrono::NaiveDateTime) -> chrono::NaiveDateTime {
+    let last_sunday = |month: u32| {
+        let first_next = if month == 12 {
+            NaiveDate::from_ymd_opt(utc.year() + 1, 1, 1)
+        } else {
+            NaiveDate::from_ymd_opt(utc.year(), month + 1, 1)
+        }
+        .unwrap();
+        let last = first_next - Duration::days(1);
+        let back = last.weekday().num_days_from_sunday() as i64;
+        (last - Duration::days(back)).and_hms_opt(1, 0, 0).unwrap()
+    };
+    let summer = utc >= last_sunday(3) && utc < last_sunday(10);
+    utc + Duration::hours(if summer { 2 } else { 1 })
+}
+
+/// Nu, i dansk tid.
+fn dk_now() -> chrono::NaiveDateTime {
+    dk_from_utc(chrono::Utc::now().naive_utc())
+}
+
+/// Aula-tidsstempel → dansk lokal tid. Med offset (fx `+00:00`/`Z`)
+/// omregnes til dansk tid; uden offset antages det allerede at være lokal tid.
+fn to_dk(s: &str) -> Option<chrono::NaiveDateTime> {
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) {
+        return Some(dk_from_utc(dt.naive_utc()));
+    }
+    chrono::NaiveDateTime::parse_from_str(s.get(..19)?, "%Y-%m-%dT%H:%M:%S").ok()
 }
 
 fn weekday_da(d: NaiveDate) -> &'static str {
@@ -316,7 +352,7 @@ pub fn parse_config(yaml: &str) -> Result<OverviewConfig, String> {
 
 /// HTML med opdigtede data (kræver ikke login).
 pub fn demo_html(n_days: Option<usize>) -> String {
-    let today = Local::now().date_naive();
+    let today = dk_now().date();
     let days = school_days(today, n_days.unwrap_or(5));
     let (children, reports, shared, dcfg) = demo_data(&days);
     render_html(&children, &reports, &shared, &days, &[], &dcfg)
@@ -331,7 +367,7 @@ pub async fn generate(
     let n_days = days_override.or(cfg.days).unwrap_or(5);
     let lookback = cfg.lookback_days.unwrap_or(7);
 
-    let today = Local::now().date_naive();
+    let today = dk_now().date();
     let days = school_days(today, n_days);
     let (first, last) = (days[0], *days.last().unwrap());
 
@@ -559,10 +595,10 @@ fn assign_events(
         let time = if ev.all_day.unwrap_or(false) {
             "Hele dagen".to_string()
         } else {
-            let t = |s: Option<&str>| s.and_then(|s| s.get(11..16)).unwrap_or("").to_string();
+            let t = |s: Option<&str>| s.and_then(to_dk).map(|d| d.format("%H:%M").to_string()).unwrap_or_default();
             format!("{}–{}", t(ev.start_date_time.as_deref()), t(ev.end_date_time.as_deref()))
         };
-        let hhmm = |s: Option<&str>| s.and_then(|s| s.get(11..16)).unwrap_or("").to_string();
+        let hhmm = |s: Option<&str>| s.and_then(to_dk).map(|d| d.format("%H:%M").to_string()).unwrap_or_default();
         let raw_type = ev.event_type.as_deref().unwrap_or("");
         let item = EventItem {
             time,
@@ -591,7 +627,9 @@ fn assign_events(
     }
     for r in reports.iter_mut().chain(std::iter::once(shared)) {
         for v in r.events.values_mut() {
-            v.sort_by(|a, b| a.time.cmp(&b.time));
+            v.sort_by(|a, b| a.time.cmp(&b.time).then_with(|| a.title.cmp(&b.title)));
+            // Samme begivenhed kan komme flere gange (én pr. institutionsprofil).
+            v.dedup_by(|a, b| a.time == b.time && a.title == b.title);
         }
     }
 }
@@ -1005,7 +1043,7 @@ fn short_wd(d: NaiveDate) -> &'static str {
 }
 
 fn rel_badge(d: NaiveDate, days: &[NaiveDate]) -> Option<&'static str> {
-    let today = Local::now().date_naive();
+    let today = dk_now().date();
     if d == today {
         Some("I dag")
     } else if days.iter().find(|x| **x > today) == Some(&d) {
@@ -1024,8 +1062,8 @@ fn render_html(
     _cfg: &OverviewConfig,
 ) -> String {
     let mut h = String::new();
-    let now = Local::now().format("%d/%m %H:%M");
-    let today = Local::now().date_naive();
+    let now = dk_now().format("%d/%m %H:%M");
+    let today = dk_now().date();
     let kc = |i: usize| format!("--kc:var(--k{})", i % 4);
     let _ = write!(
         h,
@@ -1343,6 +1381,22 @@ mod tests {
     fn html_text_and_escape() {
         assert_eq!(html_to_text("<p>Læs s. 4</p><ul><li>Matematik</li></ul>"), "Læs s. 4\n• Matematik");
         assert_eq!(esc("<b>&"), "&lt;b&gt;&amp;");
+    }
+
+    #[test]
+    fn danish_time_and_dst() {
+        // Vinter: UTC+1
+        assert_eq!(to_dk("2026-12-11T07:00:00+00:00").unwrap().format("%H:%M").to_string(), "08:00");
+        assert_eq!(to_dk("2026-12-11T07:00:00Z").unwrap().format("%H:%M").to_string(), "08:00");
+        // Sommer: UTC+2
+        assert_eq!(to_dk("2026-06-01T07:00:00+00:00").unwrap().format("%H:%M").to_string(), "09:00");
+        // Uden offset: allerede lokal tid
+        assert_eq!(to_dk("2026-12-11T08:00:00").unwrap().format("%H:%M").to_string(), "08:00");
+        // Sent UTC-tidspunkt rykker til næste dato
+        assert_eq!(parse_date("2026-12-10T23:30:00+00:00"), NaiveDate::from_ymd_opt(2026, 12, 11));
+        // Skift: sidste søndag i marts 2026 = 29/3
+        assert_eq!(to_dk("2026-03-29T00:59:00Z").unwrap().format("%H:%M").to_string(), "01:59");
+        assert_eq!(to_dk("2026-03-29T01:00:00Z").unwrap().format("%H:%M").to_string(), "03:00");
     }
 
     #[test]
