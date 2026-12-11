@@ -997,7 +997,8 @@ h1{font-size:1.35rem;margin:0}.muted{color:var(--mute)}.small{font-size:.82rem}
 .warn{border-left:4px solid var(--warn);margin-bottom:12px}
 .daynav{display:flex;gap:6px;overflow-x:auto;position:sticky;top:0;z-index:2;background:var(--bg);padding:6px 0 8px}
 .daynav a{flex:none;padding:5px 12px;border-radius:999px;background:var(--card);border:1px solid var(--line);color:var(--ink);text-decoration:none;font-size:.88rem}
-.daynav a.today{background:var(--acc);border-color:var(--acc);color:#fff}
+.daynav a.today{border-color:var(--acc)}
+.daynav a.on{background:var(--acc);border-color:var(--acc);color:#fff}
 .week{display:grid;gap:12px;grid-template-columns:1fr}
 @media (min-width:1100px){.week{grid-template-columns:repeat(var(--n),minmax(0,1fr))}.daynav{display:none}}
 .day{display:flex;flex-direction:column;gap:10px;scroll-margin-top:52px}
@@ -1202,6 +1203,9 @@ fn render_html(
                 esc(&c.display),
                 if span.is_empty() { String::new() } else { format!("🕗 {span}") }
             );
+            if lessons.iter().any(|e| is_pe(&e.title)) {
+                h.push_str("<div class=\"evt\">👟 <b>Husk idrætstøj</b></div>");
+            }
             for e in &specials {
                 let _ = write!(h, "<div class=\"evt\">📅 <b>{}</b> · {}{}</div>", esc(&e.title), esc(&e.time), kind_suffix(&e.kind));
             }
@@ -1260,6 +1264,8 @@ fn render_html(
         }
         h.push_str("</details></div>");
     }
+    // Marker den dag, man ser på, i dagsnavigationen (ikke kun "i dag").
+    h.push_str(r#"<script>(function(){var nav=document.querySelector('.daynav');if(!nav)return;var links=[].slice.call(nav.querySelectorAll('a'));var secs=links.map(function(a){return document.getElementById(a.getAttribute('href').slice(1))});var lock=0;function mark(i){links.forEach(function(a,j){a.classList.toggle('on',j===i)});var a=links[i];if(a&&a.scrollIntoView)nav.scrollTo({left:a.offsetLeft-nav.clientWidth/2+a.clientWidth/2,behavior:'smooth'})}function spy(){if(Date.now()<lock)return;var y=nav.getBoundingClientRect().bottom+8,cur=0;secs.forEach(function(s,i){if(s&&s.getBoundingClientRect().top<=y)cur=i});if(window.innerHeight+window.scrollY>=document.body.scrollHeight-2){var last=-1;secs.forEach(function(s,i){if(s&&s.getBoundingClientRect().top<window.innerHeight)last=Math.max(last,i)});if(last>cur&&secs[cur]&&secs[cur].getBoundingClientRect().bottom<y+40)cur=last}mark(cur)}links.forEach(function(a,i){a.addEventListener('click',function(){lock=Date.now()+800;mark(i)})});window.addEventListener('scroll',spy,{passive:true});spy()})();</script>"#);
     h.push_str("</div></div></body></html>");
     h
 }
