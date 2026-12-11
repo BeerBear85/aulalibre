@@ -1025,6 +1025,12 @@ details>summary::-webkit-details-marker{display:none}details>summary::before{con
 .tag{font-size:.72rem;font-weight:700;color:var(--kc)}
 "#;
 
+/// Idrætslektion? Skemaet bruger fx "IDR"; fanger også "Idræt".
+fn is_pe(title: &str) -> bool {
+    let t = title.to_lowercase();
+    t.contains("idræt") || t.split(|c: char| !c.is_alphanumeric()).any(|w| w == "idr")
+}
+
 fn kind_suffix(kind: &str) -> String {
     if kind.is_empty() || kind == "Begivenhed" {
         String::new()
@@ -1095,6 +1101,17 @@ fn render_html(
         let when = format!("{} {}", short_wd(*d), d.day());
         for e in shared.events.get(d).into_iter().flatten().filter(|e| !e.is_lesson) {
             husk.push((Some(*d), when.clone(), format!("📅 <b>{}</b> <span class=\"muted\">· alle · {}</span>", esc(&e.title), esc(&e.time))));
+        }
+        // Én linje pr. dag med alle børn, der har idræt.
+        let pe_tags: Vec<String> = children
+            .iter()
+            .zip(reports)
+            .enumerate()
+            .filter(|(_, (_, r))| r.events.get(d).into_iter().flatten().any(|e| e.is_lesson && is_pe(&e.title)))
+            .map(|(i, (c, _))| format!("<span class=\"tag\" style=\"{}\">{}</span>", kc(i), esc(&c.display)))
+            .collect();
+        if !pe_tags.is_empty() {
+            husk.push((Some(*d), when.clone(), format!("👟 <b>Husk idrætstøj</b> {}", pe_tags.join(" "))));
         }
         for (i, (c, r)) in children.iter().zip(reports).enumerate() {
             for e in r.events.get(d).into_iter().flatten().filter(|e| !e.is_lesson) {
@@ -1384,6 +1401,15 @@ mod tests {
     }
 
     #[test]
+    fn pe_detection() {
+        assert!(is_pe("IDR"));
+        assert!(is_pe("IDR 2.A"));
+        assert!(is_pe("Idræt"));
+        assert!(!is_pe("BHK"));
+        assert!(!is_pe("Idrissa"));
+    }
+
+    #[test]
     fn danish_time_and_dst() {
         // Vinter: UTC+1
         assert_eq!(to_dk("2026-12-11T07:00:00+00:00").unwrap().format("%H:%M").to_string(), "08:00");
@@ -1407,6 +1433,7 @@ mod tests {
         let html = render_html(&kids, &reports, &shared, &days, &["Test <x>".into()], &cfg);
         assert!(html.contains("Mandag"));
         assert!(html.contains("Husk"));
+        assert!(html.contains("Husk idrætstøj"));
         assert!(!html.contains("Madpakke"));
         assert!(html.contains("Lasagne"));
         assert!(html.contains("Test &lt;x&gt;"));
