@@ -46,7 +46,7 @@ jobs:
           name: aula-overblik-apk
           path: aula-overblik.apk
 
-      # Fast download-link til telefonen. Kun fra main eller android-branchen.
+      # Fast download-link til telefonen (overskrives ved hvert build).
       - name: Udgiv som "android-latest"
         uses: softprops/action-gh-release@v2
         with:
