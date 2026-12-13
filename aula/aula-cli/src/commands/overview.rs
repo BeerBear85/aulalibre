@@ -1054,7 +1054,7 @@ h1{font-size:1.35rem;margin:0}.muted{color:var(--mute)}.small{font-size:.82rem}
 .hwd>summary{color:var(--ink);font-size:.88rem}.hwd>summary::before{content:""}.hwd[open]>summary::before{content:""}
 .hwd>summary::after{content:" ▸";color:var(--mute);font-size:.75rem}.hwd[open]>summary::after{content:" ▾"}
 .hwd .pre{margin:4px 0 2px 22px;padding-left:8px;border-left:2px solid var(--line)}
-.open{font-size:.78rem;color:var(--acc);text-decoration:none;white-space:nowrap}.hwd .open{margin-left:30px}.subj{display:inline-block;font-size:.72rem;font-weight:700;padding:1px 7px;border-radius:6px;background:var(--accbg);color:var(--acc);margin-right:5px}
+.open{font-size:.78rem;color:var(--acc);text-decoration:none;white-space:nowrap}.hwd .open{display:inline-block;margin:2px 0 0 30px}.subj{display:inline-block;font-size:.72rem;font-weight:700;padding:1px 7px;border-radius:6px;background:var(--accbg);color:var(--acc);margin-right:5px}
 details>summary{cursor:pointer;font-size:.85rem;color:var(--mute);list-style:none}
 details>summary::-webkit-details-marker{display:none}details>summary::before{content:"▸ "}details[open]>summary::before{content:"▾ "}
 .chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
@@ -1264,17 +1264,14 @@ fn render_html(
                 h.push_str("<ul class=\"hw\">");
                 for t in tasks {
                     let subj = t.subject.as_deref().map(|s| format!("<span class=\"subj\">{}</span>", esc(s))).unwrap_or_default();
+                    // Altid sammenfoldet; linket vises kun når lektien er foldet ud.
                     let (short, more) = teaser(&t.text, 60);
-                    if more {
-                        let _ = write!(
-                            h,
-                            "<li><details class=\"hwd\"><summary>📚 {subj}{}</summary><div class=\"pre\">{}</div>{open}</details></li>",
-                            esc(&short),
-                            esc(&t.text)
-                        );
-                    } else {
-                        let _ = write!(h, "<li>📚 {subj}{} {open}</li>", esc(&short));
-                    }
+                    let full = if more { format!("<div class=\"pre\">{}</div>", esc(&t.text)) } else { String::new() };
+                    let _ = write!(
+                        h,
+                        "<li><details class=\"hwd\"><summary>📚 {subj}{}</summary>{full}{open}</details></li>",
+                        esc(&short)
+                    );
                 }
                 h.push_str("</ul>");
             }
@@ -1502,6 +1499,10 @@ mod tests {
         assert!(html.contains("Lasagne"));
         assert!(html.contains("Test &lt;x&gt;"));
         assert!(html.contains("Tur til skoven"));
+        // "Se i ugeplanen" må kun stå inde i en sammenfoldet lektie.
+        let links = html.matches("Se i ugeplanen").count();
+        assert!(links > 0);
+        assert_eq!(links, html.matches("<details class=\"hwd\">").count());
     }
 
     #[test]
