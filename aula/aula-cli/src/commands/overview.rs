@@ -85,6 +85,31 @@ struct UgeplanConfig {
     widget_id: String,
     #[serde(default = "default_mu_api")]
     api_url: String,
+    /// Link fra lektier til hvor de kan ses. Pladsholdere: {date} (ÅÅÅÅ-MM-DD), {week} (ÅÅÅÅ-Wuu).
+    #[serde(default = "default_ugeplan_link")]
+    link_url: String,
+}
+
+fn default_ugeplan_link() -> String {
+    "https://www.aula.dk/portal/".to_string()
+}
+
+fn ugeplan_link(template: &str, d: NaiveDate) -> String {
+    template
+        .replace("{date}", &d.to_string())
+        .replace("{week}", &iso_week(d))
+}
+
+/// Første linje, afkortet til `max` tegn. `true` hvis der er mere tekst end vist.
+fn teaser(text: &str, max: usize) -> (String, bool) {
+    let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let more_lines = text.trim().lines().filter(|l| !l.trim().is_empty()).count() > 1;
+    if first.chars().count() > max {
+        let cut: String = first.chars().take(max).collect();
+        (format!("{}…", cut.trim_end()), true)
+    } else {
+        (first.to_string(), more_lines)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -1025,7 +1050,11 @@ h1{font-size:1.35rem;margin:0}.muted{color:var(--mute)}.small{font-size:.82rem}
 .kidhead .muted{font-weight:400;margin-left:auto;font-size:.85rem}
 .line{display:flex;gap:8px;align-items:baseline;font-size:.9rem}.line .ic{width:18px;text-align:center;flex:none}
 .hw{margin:0;padding:0;list-style:none;display:grid;gap:3px}
-.hw li{font-size:.88rem;white-space:pre-line}.subj{display:inline-block;font-size:.72rem;font-weight:700;padding:1px 7px;border-radius:6px;background:var(--accbg);color:var(--acc);margin-right:5px}
+.hw li{font-size:.88rem}
+.hwd>summary{color:var(--ink);font-size:.88rem}.hwd>summary::before{content:""}.hwd[open]>summary::before{content:""}
+.hwd>summary::after{content:" ▸";color:var(--mute);font-size:.75rem}.hwd[open]>summary::after{content:" ▾"}
+.hwd .pre{margin:4px 0 2px 22px;padding-left:8px;border-left:2px solid var(--line)}
+.open{font-size:.78rem;color:var(--acc);text-decoration:none;white-space:nowrap}.hwd .open{margin-left:30px}.subj{display:inline-block;font-size:.72rem;font-weight:700;padding:1px 7px;border-radius:6px;background:var(--accbg);color:var(--acc);margin-right:5px}
 details>summary{cursor:pointer;font-size:.85rem;color:var(--mute);list-style:none}
 details>summary::-webkit-details-marker{display:none}details>summary::before{content:"▸ "}details[open]>summary::before{content:"▾ "}
 .chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
@@ -1079,7 +1108,7 @@ fn render_html(
     shared: &ChildReport,
     days: &[NaiveDate],
     warnings: &[String],
-    _cfg: &OverviewConfig,
+    cfg: &OverviewConfig,
 ) -> String {
     let mut h = String::new();
     let now = dk_now().format("%d/%m %H:%M");
@@ -1227,10 +1256,25 @@ fn render_html(
                 let _ = write!(h, "<div class=\"line\"><span class=\"ic\">🍽️</span><span>{}</span></div>", esc(m));
             }
             if let Some(tasks) = r.homework.get(d).filter(|t| !t.is_empty()) {
+                let link = cfg.ugeplan.as_ref().map(|u| ugeplan_link(&u.link_url, *d));
+                let open = link
+                    .as_deref()
+                    .map(|l| format!("<a class=\"open\" href=\"{}\" target=\"_blank\" rel=\"noopener\">Se i ugeplanen ↗</a>", esc(l)))
+                    .unwrap_or_default();
                 h.push_str("<ul class=\"hw\">");
                 for t in tasks {
                     let subj = t.subject.as_deref().map(|s| format!("<span class=\"subj\">{}</span>", esc(s))).unwrap_or_default();
-                    let _ = write!(h, "<li>📚 {subj}{}</li>", esc(&t.text));
+                    let (short, more) = teaser(&t.text, 60);
+                    if more {
+                        let _ = write!(
+                            h,
+                            "<li><details class=\"hwd\"><summary>📚 {subj}{}</summary><div class=\"pre\">{}</div>{open}</details></li>",
+                            esc(&short),
+                            esc(&t.text)
+                        );
+                    } else {
+                        let _ = write!(h, "<li>📚 {subj}{} {open}</li>", esc(&short));
+                    }
                 }
                 h.push_str("</ul>");
             }
@@ -1339,7 +1383,7 @@ fn demo_data(days: &[NaiveDate]) -> (Vec<Child>, Vec<ChildReport>, ChildReport, 
     }
     let task = |s: &str, t: &str| Task { subject: Some(s.into()), text: t.into() };
     if let Some(d) = days.get(1) {
-        reports[0].homework.entry(*d).or_default().push(task("Dansk", "Læs kapitel 3 i 'Skattejagten' og skriv 3 spørgsmål"));
+        reports[0].homework.entry(*d).or_default().push(task("Dansk", "Læs kapitel 3 i 'Skattejagten' og skriv 3 spørgsmål til teksten.\nHusk at medbringe bogen.\nVi taler om kapitlet fredag."));
         reports[1].homework.entry(*d).or_default().push(task("Matematik", "Side 42, opgave 1–6"));
     }
     if let Some(d) = days.get(2) {
@@ -1355,7 +1399,7 @@ fn demo_data(days: &[NaiveDate]) -> (Vec<Child>, Vec<ChildReport>, ChildReport, 
     shared.posts.push(Item { date: days[0].to_string(), title: "Nyt fra SFO".into(), text: "SFO holder åbent hele juleferien.".into(), hit: false });
     let cfg = OverviewConfig {
         skolemad: Some(SkolemadConfig { widget_id: "demo".into(), api_url: "demo".into() }),
-        ugeplan: Some(UgeplanConfig { widget_id: "demo".into(), api_url: "demo".into() }),
+        ugeplan: Some(UgeplanConfig { widget_id: "demo".into(), api_url: "demo".into(), link_url: default_ugeplan_link() }),
         ..Default::default()
     };
     (kids, reports, shared, cfg)
@@ -1458,6 +1502,16 @@ mod tests {
         assert!(html.contains("Lasagne"));
         assert!(html.contains("Test &lt;x&gt;"));
         assert!(html.contains("Tur til skoven"));
+    }
+
+    #[test]
+    fn teaser_and_link() {
+        assert_eq!(teaser("Side 42", 60), ("Side 42".to_string(), false));
+        assert_eq!(teaser("Linje 1\nLinje 2", 60), ("Linje 1".to_string(), true));
+        let (t, more) = teaser(&"a".repeat(70), 60);
+        assert!(more && t.ends_with('…') && t.chars().count() == 61);
+        let d = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+        assert_eq!(ugeplan_link("https://x/?d={date}&w={week}", d), "https://x/?d=2026-12-14&w=2026-W51");
     }
 
     #[test]

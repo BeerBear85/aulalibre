@@ -22,6 +22,9 @@ only_keyword_matches: false
 ugeplan:
   widget_id: "0004"
   api_url: https://app.meebook.com/aulaapi
+  # Hvor "Se i ugeplanen ↗" fører hen. Pladsholdere: {date} og {week}.
+  # Standard er Aulas forside; sæt den til adressen på "Ugeplan forældre" hvis du kender den.
+  link_url: https://www.aula.dk/portal/
 
 # "Skolemad" (Pay4it). Viser hvad der er BESTILT, ikke en generel menu.
 skolemad:
