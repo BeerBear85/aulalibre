@@ -1052,7 +1052,7 @@ h1{font-size:1.35rem;margin:0}.muted{color:var(--mute)}.small{font-size:.82rem}
 .hw{margin:0;padding:0;list-style:none;display:grid;gap:3px}
 .hw li{font-size:.88rem}
 .pins details>summary{color:var(--ink);font-size:.95rem}.pinlist{display:grid;gap:4px;margin-top:6px}
-.pin{border-top:1px solid var(--line);padding-top:4px}.pin>summary{color:var(--ink);font-size:.9rem}.pin .pre{margin:4px 0 4px 14px}
+.pin{border-top:1px solid var(--line);padding-top:4px}.pin>summary{color:var(--ink);font-size:.9rem}.pin .pre{margin:4px 0 4px 14px}.pin .open{margin-left:14px}.husk details>summary{color:var(--ink);font-size:.95rem}
 .hwd>summary{color:var(--ink);font-size:.88rem}.hwd>summary::before{content:""}.hwd[open]>summary::before{content:""}
 .hwd>summary::after{content:" ▸";color:var(--mute);font-size:.75rem}.hwd[open]>summary::after{content:" ▾"}
 .hwd .pre{margin:4px 0 2px 22px;padding-left:8px;border-left:2px solid var(--line)}
@@ -1174,13 +1174,37 @@ fn render_html(
             }
         }
     }
-    let hw_next: usize = reports.iter().map(|r| r.homework.get(&next_day).map_or(0, |v| v.len())).sum();
-    if hw_next > 0 {
-        husk.push((
-            Some(next_day),
-            format!("{} {}", short_wd(next_day), next_day.day()),
-            format!("📚 <b>{hw_next} lektie{}</b> til {}", if hw_next == 1 { "" } else { "r" }, weekday_da(next_day).to_lowercase()),
-        ));
+    // Ugeplan til næste skoledag: én fold-ud med hvert punkt (barn, fag) der kan foldes ud til hele teksten.
+    let hw_next: Vec<(usize, &Task)> = reports
+        .iter()
+        .enumerate()
+        .flat_map(|(i, r)| r.homework.get(&next_day).into_iter().flatten().map(move |t| (i, t)))
+        .collect();
+    if !hw_next.is_empty() {
+        let link = cfg.ugeplan.as_ref().map(|u| ugeplan_link(&u.link_url, next_day));
+        let open = link
+            .as_deref()
+            .map(|l| format!("<a class=\"open\" href=\"{}\" target=\"_blank\" rel=\"noopener\">Se i ugeplanen ↗</a>", esc(l)))
+            .unwrap_or_default();
+        let mut t = format!(
+            "<details><summary>📚 <b>Ugeplan til {} ({})</b></summary><div class=\"pinlist\">",
+            weekday_da(next_day).to_lowercase(),
+            hw_next.len()
+        );
+        for (i, task) in &hw_next {
+            let subj = task.subject.as_deref().map(|s| format!("<span class=\"subj\">{}</span>", esc(s))).unwrap_or_default();
+            let (short, more) = teaser(&task.text, 50);
+            let full = if more { format!("<div class=\"pre\">{}</div>", esc(&task.text)) } else { String::new() };
+            let _ = write!(
+                t,
+                "<details class=\"pin hwpin\"><summary><span class=\"tag\" style=\"{}\">{}</span> {subj}{}</summary>{full}{open}</details>",
+                kc(*i),
+                esc(&children[*i].display),
+                esc(&short)
+            );
+        }
+        t.push_str("</div></details>");
+        husk.push((Some(next_day), format!("{} {}", short_wd(next_day), next_day.day()), t));
     }
     let hits: Vec<&Item> = reports
         .iter()
@@ -1399,6 +1423,9 @@ fn demo_data(days: &[NaiveDate]) -> (Vec<Child>, Vec<ChildReport>, ChildReport, 
         reports[1].events.entry(*d).or_default().push(ev("Klassens time: juleklip", "12:15", "13:45"));
     }
     let task = |s: &str, t: &str| Task { subject: Some(s.into()), text: t.into() };
+    if let Some(d) = days.first() {
+        reports[1].homework.entry(*d).or_default().push(task("Bibliotek", "Husk at aflevere bøger, så du kan låne nye."));
+    }
     if let Some(d) = days.get(1) {
         reports[0].homework.entry(*d).or_default().push(task("Dansk", "Læs kapitel 3 i 'Skattejagten' og skriv 3 spørgsmål til teksten.\nHusk at medbringe bogen.\nVi taler om kapitlet fredag."));
         reports[1].homework.entry(*d).or_default().push(task("Matematik", "Side 42, opgave 1–6"));
@@ -1520,11 +1547,12 @@ mod tests {
         assert!(html.contains("Test &lt;x&gt;"));
         assert!(html.contains("Tur til skoven"));
         assert!(html.contains("Fremhævede opslag og beskeder (1)"));
+        assert!(html.contains("Ugeplan til "));
         assert!(html.contains("Husk madpakke og drikkedunk."));
         // "Se i ugeplanen" må kun stå inde i en sammenfoldet lektie.
         let links = html.matches("Se i ugeplanen").count();
         assert!(links > 0);
-        assert_eq!(links, html.matches("<details class=\"hwd\">").count());
+        assert_eq!(links, html.matches("<details class=\"hwd\">").count() + html.matches("<details class=\"pin hwpin\">").count());
     }
 
     #[test]
