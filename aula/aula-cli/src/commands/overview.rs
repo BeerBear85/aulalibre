@@ -91,7 +91,7 @@ struct UgeplanConfig {
 }
 
 fn default_ugeplan_link() -> String {
-    "https://www.aula.dk/portal/".to_string()
+    "https://www.aula.dk/portal/#/widgets/W0004V0001".to_string()
 }
 
 fn ugeplan_link(template: &str, d: NaiveDate) -> String {
