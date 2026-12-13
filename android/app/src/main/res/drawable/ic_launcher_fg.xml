@@ -1,10 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Simpelt kalender-ikon (5 kolonner = 5 skoledage). -->
+<!-- "Den pakkede taske": smilende skoletaske der blinker, med flueben på lommen. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Hank -->
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="4"
+        android:pathData="M46,36 a8,8 0 0 1 16,0" />
+    <!-- Taske -->
     <path android:fillColor="#FFFFFF"
-        android:pathData="M30,36h48a4,4 0,0 1,4 4v32a4,4 0,0 1,-4 4h-48a4,4 0,0 1,-4 -4v-32a4,4 0,0 1,4 -4z" />
-    <path android:fillColor="#2B6CB0"
-        android:pathData="M30,46h8v24h-8z M40,46h8v24h-8z M50,46h8v24h-8z M60,46h8v24h-8z M70,46h8v24h-8z" />
+        android:pathData="M47,34 h14 a12,12 0 0 1 12,12 v20 a12,12 0 0 1 -12,12 h-14 a12,12 0 0 1 -12,-12 v-20 a12,12 0 0 1 12,-12 z" />
+    <!-- Lomme -->
+    <path android:fillColor="#FFB547"
+        android:pathData="M47,58 h14 a5,5 0 0 1 5,5 v5 a5,5 0 0 1 -5,5 h-14 a5,5 0 0 1 -5,-5 v-5 a5,5 0 0 1 5,-5 z" />
+    <!-- Flueben -->
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="3"
+        android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M48,65.5 l4,4 l8,-8" />
+    <!-- Øje -->
+    <path android:fillColor="#3D6F9E"
+        android:pathData="M45.4,45 a2.6,2.6 0 1 0 5.2,0 a2.6,2.6 0 1 0 -5.2,0 z" />
+    <!-- Blink + smil -->
+    <path android:strokeColor="#3D6F9E" android:strokeWidth="2.2" android:strokeLineCap="round"
+        android:pathData="M57.5,45.5 Q60,43 62.5,45.5 M50,50 Q54,53.5 58,50" />
 </vector>
