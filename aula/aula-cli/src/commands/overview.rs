@@ -1051,6 +1051,8 @@ h1{font-size:1.35rem;margin:0}.muted{color:var(--mute)}.small{font-size:.82rem}
 .line{display:flex;gap:8px;align-items:baseline;font-size:.9rem}.line .ic{width:18px;text-align:center;flex:none}
 .hw{margin:0;padding:0;list-style:none;display:grid;gap:3px}
 .hw li{font-size:.88rem}
+.pins details>summary{color:var(--ink);font-size:.95rem}.pinlist{display:grid;gap:4px;margin-top:6px}
+.pin{border-top:1px solid var(--line);padding-top:4px}.pin>summary{color:var(--ink);font-size:.9rem}.pin .pre{margin:4px 0 4px 14px}
 .hwd>summary{color:var(--ink);font-size:.88rem}.hwd>summary::before{content:""}.hwd[open]>summary::before{content:""}
 .hwd>summary::after{content:" ▸";color:var(--mute);font-size:.75rem}.hwd[open]>summary::after{content:" ▾"}
 .hwd .pre{margin:4px 0 2px 22px;padding-left:8px;border-left:2px solid var(--line)}
@@ -1187,19 +1189,37 @@ fn render_html(
         .chain(shared.posts.iter())
         .filter(|i| i.hit)
         .collect();
-    for it in hits.iter().take(5) {
-        husk.push((None, "📌".into(), format!("{} <span class=\"muted small\">· {}</span>", esc(&it.title), esc(&it.date))));
-    }
+    // Fremhævede opslag/beskeder samles i én fold-ud; hver kan foldes ud til hele teksten.
+    let pins = if hits.is_empty() {
+        String::new()
+    } else {
+        let mut p = format!(
+            "<li class=\"pins\"><span class=\"when\">📌</span><details><summary><b>Fremhævede opslag og beskeder ({})</b></summary><div class=\"pinlist\">",
+            hits.len()
+        );
+        for it in &hits {
+            let _ = write!(
+                p,
+                "<details class=\"pin\"><summary>{} <span class=\"muted small\">· {}</span></summary><div class=\"pre\">{}</div></details>",
+                esc(&it.title),
+                esc(&it.date),
+                esc(&it.text)
+            );
+        }
+        p.push_str("</div></details></li>");
+        p
+    };
     // Datoer først (stabil sortering bevarer rækkefølgen inden for en dag), 📌 sidst.
     husk.sort_by_key(|(d, _, _)| d.unwrap_or(NaiveDate::MAX));
     h.push_str("<div class=\"card husk\"><h2>Husk</h2>");
-    if husk.is_empty() {
+    if husk.is_empty() && pins.is_empty() {
         h.push_str("<div class=\"empty\">Intet særligt de næste dage.</div>");
     } else {
         h.push_str("<ul>");
         for (_, w, t) in &husk {
             let _ = write!(h, "<li><span class=\"when\">{}</span><span>{t}</span></li>", esc(w));
         }
+        h.push_str(&pins);
         h.push_str("</ul>");
     }
     h.push_str("</div>");
@@ -1499,6 +1519,8 @@ mod tests {
         assert!(html.contains("Lasagne"));
         assert!(html.contains("Test &lt;x&gt;"));
         assert!(html.contains("Tur til skoven"));
+        assert!(html.contains("Fremhævede opslag og beskeder (1)"));
+        assert!(html.contains("Husk madpakke og drikkedunk."));
         // "Se i ugeplanen" må kun stå inde i en sammenfoldet lektie.
         let links = html.matches("Se i ugeplanen").count();
         assert!(links > 0);
